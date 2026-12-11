@@ -1,0 +1,374 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "skipped",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-12-11T10:56:16.188Z",
+  "specification": {
+    "path": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/candidate.json",
+    "sha256": "aeab1f5fdbff33627ffd319a0dabad97635f5aec54285bf044b911801677474f",
+    "bytes": 5766
+  },
+  "artifact": {
+    "path": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+    "sha256": "090876a436b35fd96701e7b9dbc64ee14dd5d20e4937818e42d3c994f1a4732d",
+    "bytes": 861152
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/home/qas/.nvm/versions/node/v22.23.1/bin/node",
+        "/home/qas/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/candidate.json",
+        "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "aeab1f5fdbff33627ffd319a0dabad97635f5aec54285bf044b911801677474f",
+          "bytes": 5766
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 380,
+      "command": [
+        "/home/qas/.nvm/versions/node/v22.23.1/bin/node",
+        "/home/qas/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/candidate.json",
+        "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "643be3aa-eae3-4e5b-9a7d-211d33edb204",
+        "ok": true,
+        "command": "deliver",
+        "type": "architecture",
+        "input": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/candidate.json",
+        "output": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+        "specification": {
+          "sha256": "aeab1f5fdbff33627ffd319a0dabad97635f5aec54285bf044b911801677474f",
+          "bytes": 5766
+        },
+        "artifact": {
+          "sha256": "090876a436b35fd96701e7b9dbc64ee14dd5d20e4937818e42d3c994f1a4732d",
+          "bytes": 861152
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 147,
+      "command": [
+        "/home/qas/.nvm/versions/node/v22.23.1/bin/node",
+        "/home/qas/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+        "artifact": {
+          "sha256": "090876a436b35fd96701e7b9dbc64ee14dd5d20e4937818e42d3c994f1a4732d",
+          "bytes": 861152
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": []
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 0,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": 41.9,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 6.048780487804878,
+            "maxBends": 1,
+            "routesOverSuggestedBends": 0,
+            "maxStretch": 1,
+            "routesOverSuggestedStretch": 0,
+            "minSegmentPx": 80,
+            "minInteriorSegmentPx": null,
+            "shortSegmentCount": 0,
+            "shortEndpointSegmentCount": 0,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [],
+            "detours": []
+          },
+          "leadingSpace": {
+            "measured": true,
+            "emptyTopPx": 10,
+            "emptyTopRatio": 0.012,
+            "occupiedTop": 10,
+            "viewBoxTop": 0,
+            "canvasHeight": 828,
+            "typicalNodeHeight": 60,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "legacy-930",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 930,
+            "actualBudgetPx": 930,
+            "limit": "legacy",
+            "requestedTargetPx": 7.5,
+            "requestedTargetMet": false,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "edge",
+              "id": "read-books",
+              "from": "books",
+              "to": "ingest"
+            },
+            "minimumSourceTextPx": 8,
+            "minimumProjectedTextPx": 6.048780487804878,
+            "semanticTextCount": 46
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "643be3aa-eae3-4e5b-9a7d-211d33edb204"
+      }
+    },
+    "browser-check": {
+      "status": "skipped",
+      "exitCode": 2,
+      "durationMs": 35,
+      "command": [
+        "/home/qas/.nvm/versions/node/v22.23.1/bin/node",
+        "/home/qas/.agents/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "skipped",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "643be3aa-eae3-4e5b-9a7d-211d33edb204",
+        "artifact": {
+          "path": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+          "sha256": "090876a436b35fd96701e7b9dbc64ee14dd5d20e4937818e42d3c994f1a4732d",
+          "bytes": 861152
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "unavailable",
+          "executable": null
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/chrome-unavailable",
+            "severity": "warning",
+            "message": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path.",
+            "subject": {
+              "artifact": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html"
+            },
+            "evidence": {
+              "executable": null
+            },
+            "supportedFixes": [
+              "set ARCHIFY_CHROME to a Chrome/Chromium executable (or Microsoft Edge) and rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "skipped",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "skipped",
+          "viewports": []
+        },
+        "readability": {
+          "status": "skipped",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "skipped",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "archon-overview.browser-check.json",
+          "files": []
+        },
+        "error": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/chrome-unavailable",
+      "severity": "warning",
+      "message": "No supported browser found. Install Chrome/Chromium (or Microsoft Edge), or set ARCHIFY_CHROME to its executable path.",
+      "subject": {
+        "artifact": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html"
+      },
+      "evidence": {
+        "executable": null
+      },
+      "supportedFixes": [
+        "set ARCHIFY_CHROME to a Chrome/Chromium executable (or Microsoft Edge) and rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.finalize.json",
+    "summaryReceipt": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.finalize-summary.json",
+    "browserCheckReceipt": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2026-12-11T10:56:16.837Z",
+  "durationMs": 649,
+  "update": {
+    "status": "update_available",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.3.5",
+    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.5",
+    "severity": "normal",
+    "summary": "Fixes the macOS Chrome disk leak in visual-check, speeds up Architecture routing ~28%, adds Thai locale, and ships Light-DOM Explainer and layout updates.",
+    "checkedAt": "2026-12-11T10:56:09.904Z",
+    "source": "cache",
+    "noticeRequired": true,
+    "noticeText": "Archify update: 3.2.0 → 3.3.5. A previous check at 2026-12-11T10:56:09.904Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.5. Would you like me to update Archify?",
+    "eventKey": "archify@sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+  }
+}

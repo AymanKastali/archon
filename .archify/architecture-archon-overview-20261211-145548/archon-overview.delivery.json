@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "cbb3c417-13b6-4e99-add9-fa4dc911d441",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/candidate.json",
+  "output": "/home/qas/Documents/me/archon/.archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+  "specification": {
+    "sha256": "aeab1f5fdbff33627ffd319a0dabad97635f5aec54285bf044b911801677474f",
+    "bytes": 5766
+  },
+  "artifact": {
+    "sha256": "090876a436b35fd96701e7b9dbc64ee14dd5d20e4937818e42d3c994f1a4732d",
+    "bytes": 861152
+  }
+}

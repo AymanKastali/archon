@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Archon: local RAG over your backend-engineering books",
+    "output": ".archify/architecture-archon-overview-20261211-145548/archon-overview.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "components": [
+    { "id": "books", "type": "external", "label": "Book PDFs", "sublabel": "data/books/", "pos": [40, 40], "size": [120, 60], "tag": "git-ignored" },
+    { "id": "ingest", "type": "backend", "label": "Ingest CLI", "sublabel": "SHA-256 skip", "pos": [240, 40], "size": [120, 60] },
+    { "id": "docling", "type": "backend", "label": "Docling", "sublabel": "parse PDF", "pos": [440, 40], "size": [120, 60] },
+    { "id": "chunker", "type": "backend", "label": "HybridChunker", "sublabel": "chapter, pages", "pos": [640, 40], "size": [120, 60] },
+    { "id": "embedder", "type": "backend", "label": "bge-m3", "sublabel": "dense + BM25", "pos": [840, 40], "size": [120, 60], "tag": "CPU" },
+    { "id": "qdrant", "type": "database", "label": "Qdrant", "sublabel": "chunks + locations", "pos": [840, 200], "size": [120, 60] },
+
+    { "id": "owner", "type": "external", "label": "Owner", "sublabel": "asks a question", "icon": "person", "pos": [40, 360], "size": [120, 60] },
+    { "id": "ui", "type": "frontend", "label": "Streamlit", "sublabel": "chat UI", "pos": [240, 360], "size": [120, 60] },
+    { "id": "api", "type": "backend", "label": "FastAPI", "sublabel": "/ask, SSE", "pos": [440, 360], "size": [120, 60] },
+    { "id": "condense", "type": "backend", "label": "Condense", "sublabel": "standalone query", "pos": [640, 360], "size": [120, 60] },
+    { "id": "retrieve", "type": "backend", "label": "Retrieve", "sublabel": "hybrid, RRF", "pos": [840, 360], "size": [120, 60] },
+    { "id": "rerank", "type": "backend", "label": "Rerank", "sublabel": "bge-reranker", "pos": [1040, 360], "size": [120, 60], "tag": "CPU" },
+    { "id": "generate", "type": "backend", "label": "Generate", "sublabel": "cites [n] only", "pos": [1040, 520], "size": [120, 60] },
+    { "id": "assemble", "type": "backend", "label": "Assemble", "sublabel": "refs + coverage", "pos": [840, 520], "size": [120, 60] },
+    { "id": "langfuse", "type": "cloud", "label": "Langfuse", "sublabel": "self-hosted", "pos": [240, 520], "size": [120, 60] },
+    { "id": "ollama", "type": "cloud", "label": "Ollama", "sublabel": "Qwen3.5-9B", "pos": [1040, 680], "size": [120, 60], "tag": "GPU 8 GB" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Ingestion: one CLI run", "wraps": ["ingest", "docling", "chunker", "embedder"] },
+    { "kind": "region", "label": "Answering graph (LangGraph)", "wraps": ["condense", "retrieve", "rerank", "generate", "assemble"] },
+    { "kind": "region", "label": "Host", "wraps": ["ollama"] }
+  ],
+  "connections": [
+    { "id": "read-books", "from": "books", "to": "ingest", "label": "read" },
+    { "id": "parse", "from": "ingest", "to": "docling" },
+    { "id": "chunk", "from": "docling", "to": "chunker" },
+    { "id": "embed", "from": "chunker", "to": "embedder" },
+    { "id": "upsert", "from": "embedder", "to": "qdrant", "label": "upsert vectors", "fromSide": "bottom", "toSide": "top" },
+
+    { "id": "ask", "from": "owner", "to": "ui", "label": "question", "variant": "emphasis" },
+    { "id": "post-ask", "from": "ui", "to": "api", "label": "SSE /ask", "variant": "emphasis" },
+    { "id": "run-graph", "from": "api", "to": "condense", "label": "run", "variant": "emphasis" },
+    { "id": "query", "from": "condense", "to": "retrieve", "variant": "emphasis" },
+    { "id": "hybrid-query", "from": "retrieve", "to": "qdrant", "label": "~50 candidates", "fromSide": "top", "toSide": "bottom" },
+    { "id": "candidates", "from": "retrieve", "to": "rerank", "variant": "emphasis" },
+    { "id": "top-sources", "from": "rerank", "to": "generate", "label": "top 5–8", "variant": "emphasis", "fromSide": "bottom", "toSide": "top" },
+    { "id": "llm-call", "from": "generate", "to": "ollama", "label": "stream tokens", "fromSide": "bottom", "toSide": "top" },
+    { "id": "markdown", "from": "generate", "to": "assemble", "label": "Markdown", "variant": "emphasis" },
+    { "id": "final-answer", "from": "assemble", "to": "api", "label": "final Answer", "variant": "emphasis", "fromSide": "left", "toSide": "bottom" },
+    { "id": "trace", "from": "api", "to": "langfuse", "label": "trace spans", "variant": "dashed", "fromSide": "bottom", "toSide": "right" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Answer rules", "items": [
+      "The model cites [n] only; references come from chunk locations (book, chapter, section, pages)",
+      "Citations not among the provided sources are dropped",
+      "Anything the books miss goes under \"General knowledge — not from your books\", without citations",
+      "SSE events: stage, token, final, error"
+    ] },
+    { "dot": "violet", "title": "Module layers (import-linter)", "items": [
+      "api | ui | evaluation",
+      "→ answering | tracing",
+      "→ library (books, chunking, embedder, store, ingestion)",
+      "→ settings (pydantic-settings, .env)"
+    ] },
+    { "dot": "amber", "title": "Runtime", "items": [
+      "Docker Compose: Qdrant, Langfuse, FastAPI, Streamlit",
+      "Ollama on the host: no NVIDIA container runtime yet",
+      "Qwen3.5-9B Q4 fills the 8 GB GPU, so embedder and reranker run on CPU",
+      "Condense is also one Ollama call, when there is chat history"
+    ] },
+    { "dot": "cyan", "title": "Evaluation", "items": [
+      "Golden set of ~30 reviewed questions, ~5 not covered by the books",
+      "Retrieval: hit-rate@k, MRR, nDCG@k; answers: DeepEval",
+      "Ablations: dense-only vs hybrid, with vs without rerank"
+    ] }
+  ]
+}

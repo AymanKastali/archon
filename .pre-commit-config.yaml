@@ -4,6 +4,9 @@
 # Update pinned revisions with `uv run prek auto-update --cooldown-days 7`.
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
+# Archify diagrams are generated and their receipts pin the HTML's hash: fixers
+# must not rewrite them, and the hex hashes are not secrets.
+exclude: ^\.archify/
 
 repos:
   - repo: builtin
