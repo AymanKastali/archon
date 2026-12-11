@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-all pre-commit check audit clean
+.PHONY: help install hooks format lint typecheck test test-all check audit clean
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -28,10 +28,9 @@ test: ## Run unit tests with coverage (skips integration tests)
 test-all: ## Run every test, including those that need Qdrant and Ollama
 	uv run pytest
 
-pre-commit: ## Run every git hook against all files
-	uv run prek run --all-files
-
-check: lint typecheck test ## The full gate: lint, type-check, unit tests
+check: ## Every hook on all files, commit and push stages: exactly what CI runs
+	uv run prek run --all-files --show-diff-on-failure --hook-stage pre-commit
+	uv run prek run --all-files --show-diff-on-failure --hook-stage pre-push
 
 audit: ## Scan the locked dependencies for known vulnerabilities
 	uv export --locked --all-groups --no-emit-project --format requirements.txt \

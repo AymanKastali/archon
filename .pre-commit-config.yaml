@@ -1,15 +1,23 @@
-# Run by prek (a faster drop-in for pre-commit): `make hooks` installs it, `make pre-commit` runs it.
+# The single source of truth for every check: git runs these hooks on commit and push,
+# and CI runs exactly the same set through `make check`. Fast checks run on commit;
+# tests and the dependency audit run on push. prek is a faster drop-in for pre-commit.
 # Update pinned revisions with `uv run prek auto-update --cooldown-days 7`.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
 repos:
   - repo: builtin
     hooks:
       - id: trailing-whitespace
+        stages: [pre-commit]
       - id: end-of-file-fixer
+        stages: [pre-commit]
       - id: check-yaml
       - id: check-toml
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=1024]
+        stages: [pre-commit]
       - id: detect-private-key
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -55,3 +63,17 @@ repos:
         entry: book PDFs belong in data/books/ (git-ignored), not in git
         language: fail
         files: \.pdf$
+      - id: unit-tests
+        name: unit tests with coverage
+        entry: make test
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: dependency-audit
+        name: dependency vulnerability audit
+        entry: make audit
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

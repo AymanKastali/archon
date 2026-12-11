@@ -18,7 +18,6 @@
       "Bash(make test)",
       "Bash(make test-all)",
       "Bash(make format)",
-      "Bash(make pre-commit)",
       "Bash(make audit)"
     ],
     "deny": [

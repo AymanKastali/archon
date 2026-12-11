@@ -15,9 +15,12 @@ reviewers, so each pipeline stage stays a small, named, readable unit.
 Run everything through `make` (wrapping uv; `make help` lists targets).
 
 - `make install` — sync all dependency groups and install the git hooks (prek)
-- `make check` — the full gate: format check, ruff, ty, unit tests with
-  coverage (fails under 80%); CI runs the same hooks and tests
-- `make format` — format and auto-fix; `make pre-commit` — every hook, all files
+- `make check` — the full gate, identical to CI: every hook in
+  `.pre-commit-config.yaml` (the single source of truth for checks) on all
+  files. Commit stage: format, ruff, ty, lock, secrets, workflow lint. Push
+  stage: unit tests with coverage (fails under 80%) and the dependency audit.
+  Add a new check as a hook there, never as a separate CI step.
+- `make format` — format and auto-fix
 - Add dependencies with `uv add <pkg>` (or `--group <name>`), so `uv.lock`
   stays authoritative.
 

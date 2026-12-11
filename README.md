@@ -47,7 +47,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.14 (uv installs it).
 
 ```bash
 make install   # dependencies + git hooks
-make check     # format check, ruff, ty, unit tests with coverage
+make check     # every check CI runs, exactly as CI runs it
 make           # list every target
 ```
 
@@ -60,10 +60,12 @@ make           # list every target
 | prek | git hooks from `.pre-commit-config.yaml` |
 | pip-audit | dependency vulnerability scan (`make audit`) |
 
-The hooks run on every commit: ruff, ty, lock-file sync, secret detection,
-workflow linting (actionlint, zizmor), and a guard that rejects PDF files.
-CI runs the same hooks plus the unit tests and the audit on every push and
-pull request; Dependabot proposes weekly updates.
+`.pre-commit-config.yaml` is the single source of truth for checks. On every
+commit the hooks run ruff, ty, lock-file sync, secret detection, workflow
+linting (actionlint, zizmor) and a guard that rejects PDF files; on every push
+they run the unit tests and the dependency audit. CI runs `make check`, which
+runs every one of those hooks on all files, so a push that passes locally
+passes CI. Dependabot proposes weekly updates.
 
 ## Books
 
