@@ -56,13 +56,14 @@ make           # list every target
 | uv | dependencies and virtual environment (`uv add <pkg>`) |
 | ruff | linting and formatting |
 | ty | type checking |
+| bandit | security lint of the source |
 | import-linter | dependency direction between modules (contracts in `pyproject.toml`) |
 | pytest + pytest-cov | tests; coverage must stay at 80% or more |
 | prek | git hooks from `.pre-commit-config.yaml` |
 | pip-audit | dependency vulnerability scan (`make audit`) |
 
 `.pre-commit-config.yaml` is the single source of truth for checks. On every
-commit the hooks run ruff, ty, import-linter, lock-file sync, secret detection, workflow
+commit the hooks run ruff, ty, bandit, import-linter, lock-file sync, secret detection, workflow
 linting (actionlint, zizmor) and a guard that rejects PDF files; on every push
 they run the unit tests and the dependency audit. CI runs `make check`, which
 runs every one of those hooks on all files, so a push that passes locally

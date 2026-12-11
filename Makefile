@@ -15,9 +15,10 @@ format: ## Format and auto-fix lint issues
 	uv run ruff format .
 	uv run ruff check --fix .
 
-lint: ## Check formatting, lint rules and dependency direction without changing files
+lint: ## Check formatting, lint rules, security lint and dependency direction without changing files
 	uv run ruff format --check .
 	uv run ruff check .
+	uv run bandit --quiet -r src/
 	uv run lint-imports
 
 typecheck: ## Type-check the source with ty

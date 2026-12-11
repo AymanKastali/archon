@@ -58,6 +58,12 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: bandit
+        name: bandit (security lint)
+        entry: uv run --quiet bandit --quiet -r src/
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: import-linter
         name: import-linter (dependency direction)
         entry: uv run --quiet lint-imports
