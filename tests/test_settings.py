@@ -71,10 +71,26 @@ def test_secret_key_is_hidden_when_printed(monkeypatch: pytest.MonkeyPatch) -> N
     settings = Settings(_env_file=None)
     for text in (repr(settings), str(settings), str(settings.model_dump())):
         assert "sk-very-secret" not in text
-    monkeypatch.setenv("ARCHON_SEARCH_MODE", "sparse")
+
+
+@pytest.mark.parametrize(
+    ("variable", "bad_value"),
+    [("ARCHON_SEARCH_MODE", "sparse"), ("ARCHON_SOURCE_COUNT", "60")],
+)
+def test_secret_key_is_hidden_in_validation_errors(
+    monkeypatch: pytest.MonkeyPatch, variable: str, bad_value: str
+) -> None:
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-very-secret")
+    monkeypatch.setenv(variable, bad_value)
     with pytest.raises(ValidationError) as error:
         Settings(_env_file=None)
     assert "sk-very-secret" not in str(error.value)
+    assert "sk-very-secret" not in str(error.value.errors())
+
+
+def test_tests_run_outside_the_repository_so_its_dotenv_file_is_never_read() -> None:
+    repository_root = Path(__file__).parent.parent
+    assert Path.cwd() != repository_root
 
 
 def test_unknown_search_mode_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -116,10 +132,7 @@ def test_variant_copy_changes_only_the_update() -> None:
     assert variant.model_dump(**unchanged) == settings.model_dump(**unchanged)
 
 
-def test_get_settings_returns_one_shared_instance(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.chdir(tmp_path)  # no .env here: the developer's file is never read
+def test_get_settings_returns_one_shared_instance() -> None:
     assert get_settings() is get_settings()
 
 

@@ -1,8 +1,15 @@
 from functools import cache
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import Field, NonNegativeInt, PositiveInt, SecretStr, field_validator, model_validator
+from pydantic import (
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type SearchMode = Literal["hybrid", "dense"]
@@ -17,6 +24,7 @@ class Settings(BaseSettings):
         extra="ignore",  # .env also holds variables for Docker Compose
         frozen=True,
         validate_by_name=True,  # the Langfuse fields can be set by name as well as by alias
+        hide_input_in_errors=True,  # error messages never echo a value such as the secret key
     )
 
     books_dir: Path = Path("data/books")
@@ -51,15 +59,18 @@ class Settings(BaseSettings):
         # .env.example ships the keys empty; tracing stays off until both are set.
         return value or None
 
-    @model_validator(mode="after")
-    def _sources_come_from_candidates(self) -> Self:
-        if self.source_count > self.candidate_count:
+    # A field validator, not a model validator: a failing model validator puts every
+    # raw input, the Langfuse secret included, into the error.
+    @field_validator("source_count")
+    @classmethod
+    def _sources_come_from_candidates(cls, source_count: int, info: ValidationInfo) -> int:
+        candidate_count = info.data.get("candidate_count")  # absent if it failed validation
+        if candidate_count is not None and source_count > candidate_count:
             message = (
-                f"source_count ({self.source_count}) cannot exceed "
-                f"candidate_count ({self.candidate_count})"
+                f"source_count ({source_count}) cannot exceed candidate_count ({candidate_count})"
             )
             raise ValueError(message)
-        return self
+        return source_count
 
 
 @cache
