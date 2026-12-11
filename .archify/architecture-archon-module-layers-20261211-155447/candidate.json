@@ -1,0 +1,496 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "Archon code layers: modules and import direction",
+  "output": ".archify/architecture-archon-module-layers-20261211-155447/archon-module-layers.html",
+  "quality_profile": "showcase",
+  "locale": "en"
+ },
+ "components": [
+  {
+   "id": "ui",
+   "type": "frontend",
+   "label": "ui.py",
+   "sublabel": "Streamlit chat",
+   "pos": [
+    40,
+    80
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "api",
+   "type": "backend",
+   "label": "api.py",
+   "sublabel": "FastAPI /ask",
+   "pos": [
+    320,
+    80
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "evaluation",
+   "type": "backend",
+   "label": "evaluation/",
+   "sublabel": "archon-eval",
+   "pos": [
+    530,
+    80
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "ingestcli",
+   "type": "backend",
+   "label": "ingest CLI",
+   "sublabel": "archon-ingest",
+   "pos": [
+    740,
+    80
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "graph",
+   "type": "backend",
+   "label": "graph.py",
+   "sublabel": "langgraph",
+   "pos": [
+    320,
+    220
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "prompts",
+   "type": "backend",
+   "label": "prompts.py",
+   "sublabel": "prompt text",
+   "pos": [
+    180,
+    330
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "assembly",
+   "type": "backend",
+   "label": "assembly.py",
+   "sublabel": "citations to references",
+   "pos": [
+    320,
+    330
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "services",
+   "type": "backend",
+   "label": "services.py",
+   "sublabel": "build_answering_services",
+   "pos": [
+    530,
+    330
+   ],
+   "size": [
+    120,
+    60
+   ],
+   "tag": "wiring"
+  },
+  {
+   "id": "models",
+   "type": "backend",
+   "label": "answer + events",
+   "sublabel": "immutable models",
+   "pos": [
+    40,
+    440
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "reranker",
+   "type": "backend",
+   "label": "reranker.py",
+   "sublabel": "sentence-transformers",
+   "pos": [
+    460,
+    440
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "chat",
+   "type": "backend",
+   "label": "chat_model.py",
+   "sublabel": "langchain-ollama",
+   "pos": [
+    620,
+    440
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "tracing",
+   "type": "backend",
+   "label": "tracing.py",
+   "sublabel": "langfuse",
+   "pos": [
+    880,
+    220
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "ingestion",
+   "type": "backend",
+   "label": "ingestion.py",
+   "sublabel": "ingest_library()",
+   "pos": [
+    740,
+    580
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "chunking",
+   "type": "backend",
+   "label": "chunking.py",
+   "sublabel": "docling",
+   "pos": [
+    890,
+    580
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "store",
+   "type": "database",
+   "label": "store.py",
+   "sublabel": "qdrant-client",
+   "pos": [
+    600,
+    700
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "embedder",
+   "type": "backend",
+   "label": "embedder.py",
+   "sublabel": "sentence-transformers",
+   "pos": [
+    740,
+    700
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "locations",
+   "type": "backend",
+   "label": "locations.py",
+   "sublabel": "chapter, section, pages",
+   "pos": [
+    890,
+    700
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "books",
+   "type": "backend",
+   "label": "books.py",
+   "sublabel": "fingerprints",
+   "pos": [
+    890,
+    820
+   ],
+   "size": [
+    120,
+    60
+   ]
+  },
+  {
+   "id": "settings",
+   "type": "security",
+   "label": "settings.py",
+   "sublabel": "pydantic-settings",
+   "pos": [
+    320,
+    820
+   ],
+   "size": [
+    120,
+    60
+   ],
+   "icon": "backend"
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "region",
+   "label": "Layer 1: entry points",
+   "wraps": [
+    "ui",
+    "api",
+    "evaluation",
+    "ingestcli"
+   ]
+  },
+  {
+   "kind": "region",
+   "label": "Layer 2: answering/",
+   "wraps": [
+    "graph",
+    "prompts",
+    "assembly",
+    "services",
+    "models",
+    "reranker",
+    "chat"
+   ]
+  },
+  {
+   "kind": "region",
+   "label": "Layer 2: tracing",
+   "wraps": [
+    "tracing"
+   ]
+  },
+  {
+   "kind": "region",
+   "label": "Layer 3: library/",
+   "wraps": [
+    "ingestion",
+    "chunking",
+    "store",
+    "embedder",
+    "locations",
+    "books"
+   ]
+  },
+  {
+   "kind": "region",
+   "label": "Layer 4",
+   "wraps": [
+    "settings"
+   ]
+  }
+ ],
+ "connections": [
+  {
+   "id": "ui-models",
+   "from": "ui",
+   "to": "models",
+   "label": "models only",
+   "variant": "security"
+  },
+  {
+   "id": "api-graph",
+   "from": "api",
+   "to": "graph",
+   "label": "stream_answer()",
+   "variant": "emphasis"
+  },
+  {
+   "id": "api-services",
+   "from": "api",
+   "to": "services"
+  },
+  {
+   "id": "api-tracing",
+   "from": "api",
+   "to": "tracing",
+   "label": "tracing callbacks",
+   "fromSide": "top",
+   "toSide": "top",
+   "via": [
+    [
+     380,
+     40
+    ],
+    [
+     940,
+     40
+    ]
+   ]
+  },
+  {
+   "id": "eval-services",
+   "from": "evaluation",
+   "to": "services",
+   "label": "one per variant",
+   "variant": "emphasis"
+  },
+  {
+   "id": "eval-graph",
+   "from": "evaluation",
+   "to": "graph"
+  },
+  {
+   "id": "cli-ingestion",
+   "from": "ingestcli",
+   "to": "ingestion",
+   "variant": "emphasis"
+  },
+  {
+   "id": "graph-prompts",
+   "from": "graph",
+   "to": "prompts"
+  },
+  {
+   "id": "graph-assembly",
+   "from": "graph",
+   "to": "assembly"
+  },
+  {
+   "id": "graph-services",
+   "from": "graph",
+   "to": "services"
+  },
+  {
+   "id": "assembly-models",
+   "from": "assembly",
+   "to": "models"
+  },
+  {
+   "id": "services-reranker",
+   "from": "services",
+   "to": "reranker"
+  },
+  {
+   "id": "services-chat",
+   "from": "services",
+   "to": "chat"
+  },
+  {
+   "id": "services-store",
+   "from": "services",
+   "to": "store",
+   "variant": "emphasis"
+  },
+  {
+   "id": "services-settings",
+   "from": "services",
+   "to": "settings",
+   "label": "Settings type",
+   "fromSide": "bottom",
+   "toSide": "right",
+   "via": [
+    [
+     590,
+     850
+    ]
+   ]
+  },
+  {
+   "id": "ingestion-chunking",
+   "from": "ingestion",
+   "to": "chunking"
+  },
+  {
+   "id": "ingestion-embedder",
+   "from": "ingestion",
+   "to": "embedder"
+  },
+  {
+   "id": "ingestion-store",
+   "from": "ingestion",
+   "to": "store"
+  },
+  {
+   "id": "chunking-locations",
+   "from": "chunking",
+   "to": "locations"
+  },
+  {
+   "id": "locations-books",
+   "from": "locations",
+   "to": "books"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "violet",
+   "title": "Dependency direction",
+   "items": [
+    "Every arrow is an import and points down, never up",
+    "Layer 1: api | ui | evaluation | ingest CLI; layer 2: answering | tracing; layer 3: library; layer 4: settings",
+    "Modules side by side in one layer never import each other",
+    "Inside a package imports also point down: graph on top, models at the bottom",
+    "Enforced by import-linter; a broken contract is fixed by moving code"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "How code is written",
+   "items": [
+    "Each outside library is imported only by the module named for its job (its sublabel)",
+    "Models (answer, events, Chunk, Location) are immutable data with no I/O",
+    "Only entry points call get_settings(); lower layers receive plain values",
+    "build_answering_services(settings) is the one place that builds store, reranker and chat model",
+    "Not every import is drawn: graph also imports the models"
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "New contracts to add",
+   "items": [
+    "ui may import only answering.answer and answering.events",
+    "Forbidden contracts keep each outside library inside its wrapper",
+    "The archon-ingest CLI moves out of library/ into layer 1"
+   ]
+  }
+ ]
+}

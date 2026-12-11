@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "6ce6a0d0-1464-47fb-a1e2-fc956fbc3b92",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/qas/Documents/me/archon/.archify/architecture-archon-module-layers-20261211-155447/candidate.json",
+  "output": "/home/qas/Documents/me/archon/.archify/architecture-archon-module-layers-20261211-155447/archon-module-layers.html",
+  "specification": {
+    "sha256": "367c53f8d0c3c9e8aa84ebf8d4ee9e578ae5572eff7f02db27d34fe477f21d2b",
+    "bytes": 7800
+  },
+  "artifact": {
+    "sha256": "724544de7d6c4ebef3db7574bf26b0bfaf7579e2573fad4d6e943f0d7b802679",
+    "bytes": 865304
+  }
+}
