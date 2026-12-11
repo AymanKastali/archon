@@ -104,3 +104,10 @@ layers = [
     "(settings)",
 ]
 exhaustive = true
+
+# Inside library/: each line may import only from the lines below it.
+[[tool.importlinter.contracts]]
+name = "library: ingestion, store, chunking | embedder, locations, books"
+type = "layers"
+containers = ["archon.library"]
+layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(locations)", "(books)"]
