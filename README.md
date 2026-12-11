@@ -10,12 +10,32 @@ points to book, chapter, section and pages.
 
 ## How it will work
 
-```text
-PDF books ─► Docling parse ─► HybridChunker ─► bge-m3 dense + BM25 sparse ─► Qdrant
-                                                                              │
-question ─► condense ─► hybrid retrieve (RRF) ─► bge-reranker-v2-m3 ─► Qwen3.5-9B
-                                                                              │
-                      streamed Markdown answer with [n] citations ◄─ assemble references
+```mermaid
+flowchart LR
+    books[/"Book PDFs<br/>data/books/"/]
+    qdrant[("Qdrant<br/>dense + BM25 vectors,<br/>chunk locations")]
+    ollama(["Ollama on the host<br/>Qwen3.5-9B, GPU"])
+    langfuse[("Langfuse<br/>traces")]
+
+    subgraph ingestion ["Ingestion: one CLI run"]
+        direction LR
+        ingest["Skip unchanged books<br/>(SHA-256)"] --> parse["Docling<br/>parse"] --> chunk["HybridChunker<br/>chapter, section, pages"] --> embed["bge-m3<br/>embed (CPU)"]
+    end
+
+    owner(("Owner")) -- question --> ui["Streamlit<br/>chat UI"] -- "POST /ask" --> api["FastAPI<br/>Server-Sent Events"]
+
+    subgraph answering ["Answering graph (LangGraph)"]
+        direction LR
+        condense["Condense<br/>follow-up"] --> retrieve["Retrieve<br/>hybrid, RRF"] -- "~50 candidates" --> rerank["Rerank<br/>bge-reranker (CPU)"] -- "top 5–8" --> generate["Generate<br/>cites [n] only"] -- Markdown --> assemble["Assemble<br/>references, coverage"]
+    end
+
+    books --> ingest
+    embed -- upsert --> qdrant
+    api --> condense
+    retrieve -- "hybrid query" --> qdrant
+    generate -- "prompt, streamed reply" --> ollama
+    assemble -- "final Answer" --> api
+    api -. trace .-> langfuse
 ```
 
 - **References are never written by the model.** It cites `[n]`; the app maps
