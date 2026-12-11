@@ -121,3 +121,16 @@ def test_get_settings_returns_one_shared_instance(
 ) -> None:
     monkeypatch.chdir(tmp_path)  # no .env here: the developer's file is never read
     assert get_settings() is get_settings()
+
+
+ENV_EXAMPLE = Path(__file__).parent.parent / ".env.example"
+
+
+def test_env_example_documents_every_field() -> None:
+    lines = ENV_EXAMPLE.read_text().splitlines()
+    keys = [line.split("=", 1)[0] for line in lines if "=" in line and not line.startswith("#")]
+    expected = [
+        field.validation_alias or f"ARCHON_{name.upper()}"
+        for name, field in Settings.model_fields.items()
+    ]
+    assert keys == expected  # same keys, same order as the fields
