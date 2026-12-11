@@ -157,6 +157,80 @@ Streamlit calls FastAPI; FastAPI streams the answer.
 Every request produces one Langfuse trace with spans for condense, retrieve,
 rerank and generate, including token counts and latency.
 
+## Code architecture
+
+Agreed with the owner on 2026-12-11. It answers two questions for anyone
+reading or adding code: which layer a module belongs to, and which way its
+imports may point. Diagram:
+`.archify/architecture-archon-module-layers-20261211-155447/archon-module-layers.html`.
+
+### Layers
+
+Imports point down only. Modules on the same line never import each other.
+
+| Layer | Modules (under `src/archon/`) | May import |
+|---|---|---|
+| 1. Entry points | `api.py`, `ui.py`, `evaluation/`, `ingest.py` (`archon-ingest`) | every layer below |
+| 2. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, settings |
+| 3. Library | `library/` | settings |
+| 4. Settings | `settings.py` | nothing in Archon |
+
+Inside each package imports point down too:
+
+- `answering/`: `graph.py` → `prompts.py` | `assembly.py` | `services.py` →
+  `reranker.py` | `chat_model.py` | `events.py` → `answer.py` | `sources.py`.
+- `library/`: `ingestion.py` → `store.py` → `chunking.py` | `embedder.py` →
+  `locations.py` → `books.py`.
+
+import-linter enforces all of this. A broken contract is fixed by moving code,
+never by loosening the contract.
+
+### How code is written
+
+- **Each outside library is imported only by its wrapper.** The wrapper turns
+  the library's types into Archon's (`Chunk`, `Candidate`, `Location`, …), so
+  nothing above it sees the library.
+
+  | Library | Wrapper |
+  |---|---|
+  | docling, docling-core | `library/chunking.py` |
+  | sentence-transformers | `library/embedder.py`, `answering/reranker.py` |
+  | qdrant-client | `library/store.py` |
+  | langchain-ollama | `answering/chat_model.py` |
+  | langgraph | `answering/graph.py` |
+  | langfuse | `tracing.py` |
+
+  langchain-core is not wrapped: `BaseChatModel` and its messages are the
+  provider-neutral interface this spec asks for, so `answering/` uses them
+  directly.
+- **Models are immutable and do no I/O:** `Location`, `Chunk`, `Candidate`
+  (frozen dataclasses); `Source`, `Reference`, `Answer`, `ChatTurn` and the
+  stream events (frozen Pydantic models).
+- **Only entry points call `get_settings()`.** Wrappers take plain values
+  (model name, device, URL), never `Settings`. Inside `answering/`, the
+  `Settings` object arrives in `AnsweringServices`, and the graph reads its
+  tuning values (candidate count, search mode, rerank on/off) from there.
+- **`build_answering_services(settings)`** in `answering/services.py` is the
+  one place that builds the store, embedder, reranker and chat model into an
+  `AnsweringServices`. The API and the evaluation call it; tests build
+  `AnsweringServices` from fakes.
+- **Ablations are settings changes.** The evaluation builds the services once
+  and gives each pipeline variant a copy with a changed `Settings`
+  (`search_mode`, `rerank_enabled`). `answering/` has no variant-specific code.
+- **The UI talks to the API over HTTP only.** From `answering/` it imports only
+  `answer.py` and `events.py` (to read the stream), so the chat UI never loads
+  Docling, the models or Qdrant.
+
+### Enforcement (import-linter, `pyproject.toml`)
+
+- A layers contract for `archon`, and one each for `answering/` and `library/`.
+- A protected contract per wrapped library: only its wrapper may import it.
+- A forbidden contract that keeps `ui.py` away from the rest of `answering/`,
+  `library/` and `tracing.py`.
+
+Each contract is added by the plan task that creates its first module, because
+import-linter rejects a contract that names a module that does not exist yet.
+
 ## GPU memory budget
 
 Qwen3.5-9B Q4 takes ~6.6 GB of the 8 GB. bge-m3 (~2.3 GB) and the reranker do
@@ -186,6 +260,6 @@ not fit alongside it, so embedder and reranker run on **CPU** by default
 - Exact chunk size within the range, top-k values, history length — tuned
   against the eval set.
 - Prompt wording.
-- Module layout inside `src/archon/`, following the ubiquitous language in
+- Module names inside the layers above, following the ubiquitous language in
   `CONTEXT.md`.
 - Test strategy details (TDD per the owner's workflow).

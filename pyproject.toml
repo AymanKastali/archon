@@ -81,18 +81,24 @@ filterwarnings = ["ignore::DeprecationWarning:deepeval.*"]
 
 [tool.importlinter]
 root_package = "archon"
+# Lets protected contracts keep each outside library inside its wrapper module.
+include_external_packages = true
 
-# Dependency direction: entry points -> answering -> library -> settings.
+# The contracts follow "Code architecture" in the design spec. A contract that
+# names a module that does not exist yet fails, so each one is added by the plan
+# task that creates its first module (plan: "Import contracts").
+
+# Dependency direction: entry points -> answering | tracing -> library -> settings.
 # Each line may import only from the lines below it; names on one line (split
 # by |) are independent and never import each other. Layers in parentheses are
 # optional until the module exists. Exhaustive: a new top-level module must be
 # placed here, or the check fails.
 [[tool.importlinter.contracts]]
-name = "Dependencies point down: entry points, answering, library, settings"
+name = "Dependencies point down: entry points, answering | tracing, library, settings"
 type = "layers"
 containers = ["archon"]
 layers = [
-    "(api) | (ui) | (evaluation)",
+    "(api) | (ui) | (evaluation) | (ingest)",
     "(answering) | (tracing)",
     "(library)",
     "(settings)",
