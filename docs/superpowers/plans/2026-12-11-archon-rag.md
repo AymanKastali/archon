@@ -146,7 +146,7 @@ forbidden_modules = [
 
 **Files:**
 - Create: `src/archon/settings.py`, `.env.example`, `tests/conftest.py`, `tests/test_settings.py`
-- Modify: `pyproject.toml` (test group + pytest config + scripts), `CLAUDE.md` (Testing section)
+- Modify: `CLAUDE.md` (Testing section)
 
 **Interfaces:**
 - Produces: `class Settings(BaseSettings)`; `get_settings() -> Settings` (`functools.cache`). Fields and defaults:
@@ -176,58 +176,13 @@ forbidden_modules = [
 
 `context_window_tokens` exists because Ollama's default context (4096) truncates six 800-token sources plus a long answer.
 
-- [ ] **Step 1: Commit the existing setup on a feature branch**
-
-```bash
-git switch -c feat/archon-rag
-git add .gitignore .python-version CLAUDE.md CONTEXT.md README.md pyproject.toml uv.lock src data docs .claude/settings.json
-git commit -m "chore: project setup, spec, plan and agent context"
-```
-
-- [ ] **Step 2: Add fpdf2 and configure pytest markers**
-
-Run `uv add --group test fpdf2`. In `[tool.pytest]` set `addopts` to add `-m "not integration"` alongside the coverage flags. Add `[project.scripts]`: `archon-ingest = "archon.ingest:main"`, `archon-draft-golden-set = "archon.evaluation.draft:main"`, `archon-eval = "archon.evaluation.run:main"`. In `CLAUDE.md` Testing, add: integration tests run with `uv run pytest -m integration --no-cov` and skip when their service is down.
-
-- [ ] **Step 3: Write the failing tests** (`tests/test_settings.py`)
-
-```python
-def test_defaults_match_spec(monkeypatch):
-    for key in list(os.environ):
-        if key.startswith(("ARCHON_", "LANGFUSE_")):
-            monkeypatch.delenv(key)
-    settings = Settings(_env_file=None)
-    assert settings.chat_model == "qwen3.5:9b"
-    assert settings.embedding_model == "BAAI/bge-m3"
-    assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"
-    assert settings.model_device == "cpu"
-    assert settings.search_mode == "hybrid"
-    assert settings.rerank_enabled is True
-
-def test_env_overrides(monkeypatch):
-    monkeypatch.setenv("ARCHON_SEARCH_MODE", "dense")
-    monkeypatch.setenv("ARCHON_RERANK_ENABLED", "false")
-    settings = Settings(_env_file=None)
-    assert settings.search_mode == "dense"
-    assert settings.rerank_enabled is False
-
-def test_env_example_documents_every_field():
-    keys = {line.split("=")[0] for line in Path(".env.example").read_text().splitlines()
-            if "=" in line and not line.startswith("#")}
-    expected = {f.validation_alias or f"ARCHON_{name.upper()}"
-                for name, f in Settings.model_fields.items()}
-    assert keys == expected
-```
-
-- [ ] **Step 4: Run** `uv run pytest tests/test_settings.py -v` — Expected: FAIL (`archon.settings` missing).
-- [ ] **Step 5: Implement `Settings` and `.env.example`** — `model_config = SettingsConfigDict(env_prefix="ARCHON_", env_file=".env", extra="ignore")`; Langfuse fields use `validation_alias`. `.env.example` lists every key with its default and a one-line comment.
-- [ ] **Step 6: Run** the gate — Expected: all green.
-- [ ] **Step 7: Commit** `feat: settings`.
+- [x] **Done by `docs/superpowers/plans/2026-12-11-archon-settings.md`** (spec: `docs/superpowers/specs/2026-12-11-archon-settings-design.md`). The counts there are `PositiveInt` (`history_turns`: `NonNegativeInt`), `Settings` is frozen, `source_count <= candidate_count` is validated, and empty Langfuse keys read as `None`. Tests build `Settings(_env_file=None, ...)`; `tests/conftest.py` isolates the environment.
 
 ---
 
 ### Task 2: Books and fingerprints
 
-**Files:** Create `src/archon/library/__init__.py`, `src/archon/library/books.py`, `tests/library/test_books.py`; add PDF builder to `tests/conftest.py`; modify `pyproject.toml` (Import contracts: Task 2).
+**Files:** Create `src/archon/library/__init__.py`, `src/archon/library/books.py`, `tests/library/test_books.py`; add PDF builder to `tests/conftest.py`; modify `pyproject.toml` (Import contracts: Task 2). Run `uv add --group test fpdf2` (first use: `make_pdf`).
 
 **Interfaces:**
 - Produces: `@dataclass(frozen=True) class BookFile: title: str; path: Path; fingerprint: str`; `find_books(books_dir: Path) -> list[BookFile]` (sorted by title, `*.pdf` only, case-insensitive suffix); `fingerprint(path: Path) -> str` (SHA-256 hex, streamed in 1 MiB blocks).
@@ -333,7 +288,7 @@ def test_env_example_documents_every_field():
 
 ### Task 8: Ingestion command
 
-**Files:** Create `src/archon/library/ingestion.py`, `src/archon/ingest.py`, `tests/library/test_ingestion.py`, `tests/test_ingest.py`.
+**Files:** Create `src/archon/library/ingestion.py`, `src/archon/ingest.py`, `tests/library/test_ingestion.py`, `tests/test_ingest.py`. Modify `pyproject.toml`: `[project.scripts] archon-ingest = "archon.ingest:main"`.
 
 **Interfaces:**
 - Consumes: `find_books`, `chunk_book`, `TextEmbedder`, `LibraryStore`.
@@ -474,7 +429,7 @@ def test_env_example_documents_every_field():
 
 ### Task 17: Drafting the golden set
 
-**Files:** Create `src/archon/evaluation/draft.py`, `tests/evaluation/test_draft.py`, `eval/README.md`.
+**Files:** Create `src/archon/evaluation/draft.py`, `tests/evaluation/test_draft.py`, `eval/README.md`. Modify `pyproject.toml`: `[project.scripts] archon-draft-golden-set = "archon.evaluation.draft:main"`.
 
 **Interfaces:**
 - Consumes: `LibraryStore` (scroll stored chunks), `GoldenQuestion`, DeepEval `Synthesizer`, `OllamaModel`.
@@ -488,7 +443,7 @@ def test_env_example_documents_every_field():
 
 ### Task 18: Evaluation run with ablations
 
-**Files:** Create `src/archon/evaluation/run.py`, `tests/evaluation/test_run.py`.
+**Files:** Create `src/archon/evaluation/run.py`, `tests/evaluation/test_run.py`. Modify `pyproject.toml`: `[project.scripts] archon-eval = "archon.evaluation.run:main"`.
 
 **Interfaces:**
 - Consumes: `build_answering_services`, `build_answering_graph`, `stream_answer`, `GoldenQuestion`, metrics, DeepEval metrics.

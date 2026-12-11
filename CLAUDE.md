@@ -56,3 +56,8 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
 
 Test-first. Unit tests mock the edges (Qdrant, Ollama, models); tests that need
 running services are marked `integration` and skipped when the service is down.
+`make test` skips them; run them with `make test-all` (or
+`uv run pytest -m integration --no-cov`). Tests never read `.env`: build
+`Settings(_env_file=None, ...)`; `tests/conftest.py` runs every test in a
+temporary directory and clears `ARCHON_*` and `LANGFUSE_*` variables and the
+`get_settings()` cache around it.
