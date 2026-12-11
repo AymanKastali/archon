@@ -41,6 +41,10 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
   Ollama can be swapped for vLLM or a cloud API by configuration.
 - **Settings** come from one pydantic-settings class reading `.env`;
   `.env.example` documents every key.
+- **Dependencies point down:** entry points (`api`, `ui`, `evaluation`) →
+  `answering` | `tracing` → `library` → `settings`, enforced by import-linter
+  (`[tool.importlinter]` in `pyproject.toml`). A new top-level module gets a
+  layer there; fix a broken contract by moving code, not by loosening it.
 - **Python 3.14 only.** Use modern syntax (PEP 695 generics, `type` aliases,
   PEP 649 deferred annotations — no `from __future__ import annotations`).
 

@@ -58,6 +58,12 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: import-linter
+        name: import-linter (dependency direction)
+        entry: uv run --quiet lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: no-books
         name: book PDFs are copyrighted and never committed
         entry: book PDFs belong in data/books/ (git-ignored), not in git
