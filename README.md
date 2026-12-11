@@ -1,0 +1,71 @@
+# Archon
+
+A local RAG assistant that answers backend-engineering questions (system
+design, distributed systems, clean code) from a small library of reference
+books, with long answers synthesized across books and a reference list that
+points to book, chapter, section and pages.
+
+> **Status:** design and implementation plan done; the pipeline is not built
+> yet. The development environment, git hooks and CI are in place.
+
+## How it will work
+
+```text
+PDF books ─► Docling parse ─► HybridChunker ─► bge-m3 dense + BM25 sparse ─► Qdrant
+                                                                              │
+question ─► condense ─► hybrid retrieve (RRF) ─► bge-reranker-v2-m3 ─► Qwen3.5-9B
+                                                                              │
+                      streamed Markdown answer with [n] citations ◄─ assemble references
+```
+
+- **References are never written by the model.** It cites `[n]`; the app maps
+  each number to the retrieved chunk's book, chapter, section and pages.
+- **General knowledge is labeled.** Anything the books do not cover goes in a
+  final "General knowledge — not from your books" section without citations.
+- **Runs locally and free** on an 8 GB GPU: Ollama on the host, everything else
+  in Docker Compose.
+
+| Stage | Tool |
+|---|---|
+| Parsing and chunking | Docling, HybridChunker |
+| Embeddings | bge-m3 (sentence-transformers) |
+| Vector store | Qdrant: dense + BM25, RRF fusion |
+| Reranker | bge-reranker-v2-m3 |
+| LLM | Qwen3.5-9B on Ollama, via LangChain |
+| Orchestration | LangGraph |
+| API and UI | FastAPI (Server-Sent Events), Streamlit |
+| Evaluation | DeepEval, plus hit-rate, MRR, nDCG and stage ablations |
+| Tracing | Langfuse (self-hosted) |
+
+Details: [design](docs/superpowers/specs/2026-12-11-archon-rag-design.md) ·
+[implementation plan](docs/superpowers/plans/2026-12-11-archon-rag.md) ·
+[vocabulary](CONTEXT.md).
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.14 (uv installs it).
+
+```bash
+make install   # dependencies + git hooks
+make check     # format check, ruff, ty, unit tests with coverage
+make           # list every target
+```
+
+| Tool | Role |
+|---|---|
+| uv | dependencies and virtual environment (`uv add <pkg>`) |
+| ruff | linting and formatting |
+| ty | type checking |
+| pytest + pytest-cov | tests; coverage must stay at 80% or more |
+| prek | git hooks from `.pre-commit-config.yaml` |
+| pip-audit | dependency vulnerability scan (`make audit`) |
+
+The hooks run on every commit: ruff, ty, lock-file sync, secret detection,
+workflow linting (actionlint, zizmor), and a guard that rejects PDF files.
+CI runs the same hooks plus the unit tests and the audit on every push and
+pull request; Dependabot proposes weekly updates.
+
+## Books
+
+Books are copyrighted and never committed. Put your PDFs in `data/books/`
+(git-ignored). Tests use small generated fixtures only.

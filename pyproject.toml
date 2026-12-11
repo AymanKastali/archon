@@ -1,0 +1,78 @@
+[project]
+name = "archon"
+version = "0.1.0"
+description = "Local RAG assistant that answers backend-engineering questions from reference books, with citations."
+readme = "README.md"
+authors = [
+    { name = "ayman kastali", email = "aymankastali.backend@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "docling>=2.158.0",
+    "fastapi[standard]>=0.167.0",
+    "httpx>=0.29.0",
+    "langchain-core>=1.9.4",
+    "langchain-ollama>=1.2.0",
+    "langfuse>=5.3.0",
+    "langgraph>=1.3.2",
+    "pydantic-settings>=2.16.4",
+    "qdrant-client>=1.20.0",
+    "sentence-transformers>=6.3.0",
+    "streamlit>=1.68.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "eval" },
+]
+eval = [
+    "deepeval>=4.3.7",
+]
+lint = [
+    "prek>=0.6.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
+test = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+extend-exclude = ["docs"] # specs and plans hold illustrative snippets, not code
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D",      # docstrings: names carry intent; docstrings only where they add information
+    "COM812", # conflicts with the formatter
+    "ISC001", # conflicts with the formatter
+    "CPY",    # no per-file copyright headers
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.pytest]
+testpaths = ["tests"]
+addopts = ["--cov=archon", "--cov-report=term-missing", "--cov-fail-under=80"]
+markers = ["integration: needs running services (Qdrant, Ollama); skipped when they are down"]
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning:deepeval.*"]

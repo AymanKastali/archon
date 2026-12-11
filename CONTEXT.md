@@ -1,0 +1,41 @@
+# Archon — ubiquitous language
+
+Every name in code, tests, prompts and docs uses these terms with exactly these
+meanings. If a new concept is hard to name, settle the name here first.
+
+## Library side (ingestion)
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **Book** | One reference PDF the owner supplied, identified by its title. | document, file, source |
+| **Library** | The set of all ingested books. | corpus, collection, knowledge base |
+| **Ingestion** | Turning books into searchable chunks: parse, chunk, embed, store. | indexing, loading |
+| **Fingerprint** | SHA-256 of a book's file; an unchanged fingerprint means the book is skipped on re-ingestion. | hash, checksum |
+| **Chunk** | A contiguous passage of one book, cut along the book's own structure, stored with its location. | node, split, document, segment |
+| **Heading path** | `Book › Chapter › Section` prefixed to a chunk's text before embedding and keyword indexing. | breadcrumb, context header |
+| **Location** | Where a chunk sits: book title, chapter, section, page range. | metadata (too vague) |
+
+## Question side (answering)
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **Question** | What the owner typed. | query, prompt, input |
+| **Standalone question** | A follow-up question rewritten so it makes sense without chat history. | condensed query |
+| **Candidate** | A chunk returned by hybrid search, before reranking. | hit, result |
+| **Hybrid search** | Dense (meaning) search and BM25 (keyword) search run together and merged with Reciprocal Rank Fusion. | retrieval (use for the whole stage only) |
+| **Rerank** | Re-scoring candidates with the cross-encoder and keeping the best few. | filter |
+| **Source** | A reranked chunk handed to the model, numbered `[1]`, `[2]`, … | context, evidence |
+| **Citation** | A `[n]` marker in the answer pointing at source *n*. | reference (that is the bottom list) |
+| **Reference** | One entry in the list under the answer, built by the app from a cited source's location — never written by the model. | citation, footnote |
+| **Answer** | The model's synthesized text plus its references. | response, completion |
+| **Coverage** | Whether the sources cover the question: *covered*, *partially covered*, *not covered*. | grounded flag |
+| **General-knowledge section** | The clearly labeled part of an answer that is not from the books; never carries citations. | fallback, hallucination |
+
+## Quality side
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **Golden set** | Hand-reviewed questions with their expected source passages, used for evaluation. | test data, benchmark |
+| **Retrieval metrics** | Hit rate@k, MRR, nDCG@k — scored without an LLM judge. | |
+| **Answer metrics** | Faithfulness, answer relevancy, contextual precision/recall — scored by DeepEval with a judge model. | |
+| **Trace** | The Langfuse record of one question's journey through the pipeline. | log |

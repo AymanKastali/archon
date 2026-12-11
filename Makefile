@@ -1,0 +1,42 @@
+.DEFAULT_GOAL := help
+.PHONY: help install hooks format lint typecheck test test-all pre-commit check audit clean
+
+help: ## List the available targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
+
+install: ## Install all dependency groups and the git hooks
+	uv sync --all-groups
+	uv run prek install
+
+hooks: ## Install the git hooks only
+	uv run prek install
+
+format: ## Format and auto-fix lint issues
+	uv run ruff format .
+	uv run ruff check --fix .
+
+lint: ## Check formatting and lint rules without changing files
+	uv run ruff format --check .
+	uv run ruff check .
+
+typecheck: ## Type-check the source with ty
+	uv run ty check src/
+
+test: ## Run unit tests with coverage (skips integration tests)
+	uv run pytest -m "not integration"
+
+test-all: ## Run every test, including those that need Qdrant and Ollama
+	uv run pytest
+
+pre-commit: ## Run every git hook against all files
+	uv run prek run --all-files
+
+check: lint typecheck test ## The full gate: lint, type-check, unit tests
+
+audit: ## Scan the locked dependencies for known vulnerabilities
+	uv export --locked --all-groups --no-emit-project --format requirements.txt \
+		| uvx pip-audit@2.10.1 --strict --disable-pip --requirement /dev/stdin
+
+clean: ## Remove caches and coverage output
+	rm -rf .pytest_cache .ruff_cache .coverage htmlcov dist
+	find . -path ./.venv -prune -o -type d -name __pycache__ -exec rm -rf {} +
