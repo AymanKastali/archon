@@ -182,24 +182,16 @@ forbidden_modules = [
 
 ### Task 2: Books and fingerprints
 
-**Files:** Create `src/archon/library/__init__.py`, `src/archon/library/books.py`, `tests/library/test_books.py`; add PDF builder to `tests/conftest.py`; modify `pyproject.toml` (Import contracts: Task 2). Run `uv add --group test fpdf2` (first use: `make_pdf`).
+Done by `docs/superpowers/plans/2026-12-11-archon-books.md` (spec: `docs/superpowers/specs/2026-12-11-archon-books-design.md`).
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class BookFile: title: str; path: Path; fingerprint: str`; `find_books(books_dir: Path) -> list[BookFile]` (sorted by title, `*.pdf` only, case-insensitive suffix); `fingerprint(path: Path) -> str` (SHA-256 hex, streamed in 1 MiB blocks).
-- Book title = file stem with `_` and `-` replaced by spaces (the owner names files; PDF metadata titles are unreliable). Builder's call.
-- Conftest produces: `make_pdf(path: Path, pages: list[str], outline: list[tuple[int, str, int]] = ()) -> Path` using fpdf2 (`outline` items are `(level, title, page_number)` written with `start_section`).
-
-- [ ] **Step 1: Write failing tests:** `test_find_books_lists_only_pdfs_sorted_by_title` (a `.txt` and `Notes.PDF` in dir → titles `["Notes", "designing data intensive"]` from `designing_data-intensive.pdf` … assert exact list); `test_fingerprint_changes_when_content_changes`; `test_fingerprint_is_stable_for_same_content`; `test_missing_books_dir_returns_empty_list`.
-- [ ] **Step 2: Run** — FAIL.
-- [ ] **Step 3: Implement** `find_books`, `fingerprint`, `BookFile`.
-- [ ] **Step 4: Run** gate — PASS.
-- [ ] **Step 5: Commit** `feat(library): find books and fingerprint them`.
+- Produces: `@dataclass(frozen=True) class BookFile: title: str; path: Path; fingerprint: str`; `find_books(books_dir: Path) -> list[BookFile]` (`*.pdf` directly in the folder, case-insensitive suffix, hidden files skipped, not recursive; sorted by `title.casefold()`; raises `BooksFolderNotFoundError` when the folder is missing and `DuplicateBookTitleError` when two files give the same title, ignoring case, and `EmptyBookTitleError` when a name leaves no title); `book_title(path: Path) -> str` (NFC-normalized file stem with `_` and `-` read as spaces, whitespace collapsed); `fingerprint(path: Path) -> str` (SHA-256 hex via `hashlib.file_digest`).
 
 ---
 
 ### Task 3: Locations
 
-**Files:** Create `src/archon/library/locations.py`, `tests/library/test_locations.py`.
+**Files:** Create `src/archon/library/locations.py`, `tests/library/test_locations.py`; add the PDF builder to `tests/conftest.py`. Run `uv add --group test fpdf2` (first use: `make_pdf`).
 
 **Interfaces:**
 - Produces:
@@ -207,6 +199,7 @@ forbidden_modules = [
   - `@dataclass(frozen=True) class OutlineEntry: level: int; title: str; page: int` (1-based page).
   - `read_outline(pdf_path: Path) -> list[OutlineEntry]` via `pypdfium2.PdfDocument(...).get_toc()`; empty list on PDFs without bookmarks.
   - `locate(book_title: str, pages: Sequence[int], headings: Sequence[str], outline: Sequence[OutlineEntry]) -> Location`.
+- Conftest produces: `make_pdf(path: Path, pages: list[str], outline: list[tuple[int, str, int]] = ()) -> Path` using fpdf2 (`outline` items are `(level, title, page_number)` written with `start_section`).
 - `locate` rule (spec "Chunk locations"): page range = min/max of `pages`. If `outline` is non-empty, chapter = last level-1 entry with `page <= page_start`, section = last level-2 entry with `page <= page_start` and at/after that chapter's page; else chapter = `headings[0]` if present, section = `headings[-1]` if `len(headings) > 1`; else both `None`.
 - `label()` format: `"{book} — {chapter} › {section}, p. {n}"` / `"pp. {a}–{b}"`, omitting missing parts. Examples: `"DDIA — Replication › Leaders and Followers, pp. 151–153"`, `"DDIA, p. 7"`.
 
