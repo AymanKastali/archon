@@ -1,0 +1,123 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from archon.settings import Settings, get_settings
+
+DEFAULTS = [
+    ("books_dir", Path("data/books")),
+    ("qdrant_url", "http://localhost:6333"),
+    ("collection_name", "library"),
+    ("ollama_base_url", "http://localhost:11434"),
+    ("chat_model", "qwen3.5:9b"),
+    ("context_window_tokens", 16384),
+    ("embedding_model", "BAAI/bge-m3"),
+    ("reranker_model", "BAAI/bge-reranker-v2-m3"),
+    ("model_device", "cpu"),
+    ("chunk_max_tokens", 800),
+    ("candidate_count", 50),
+    ("source_count", 6),
+    ("history_turns", 4),
+    ("search_mode", "hybrid"),
+    ("rerank_enabled", True),
+    ("judge_model", "qwen3.5:9b"),
+    ("api_url", "http://localhost:8000"),
+    ("langfuse_public_key", None),
+    ("langfuse_secret_key", None),
+    ("langfuse_host", "http://localhost:3000"),
+]
+
+
+@pytest.mark.parametrize(("field", "expected"), DEFAULTS)
+def test_defaults_match_spec(field: str, expected: object) -> None:
+    assert getattr(Settings(_env_file=None), field) == expected
+
+
+def test_every_field_has_a_default_under_test() -> None:
+    assert {field for field, _ in DEFAULTS} == set(Settings.model_fields)
+
+
+@pytest.mark.parametrize("false_text", ["false", "False", "0"])
+def test_environment_overrides_defaults(monkeypatch: pytest.MonkeyPatch, false_text: str) -> None:
+    monkeypatch.setenv("ARCHON_SEARCH_MODE", "dense")
+    monkeypatch.setenv("ARCHON_RERANK_ENABLED", false_text)
+    monkeypatch.setenv("ARCHON_CANDIDATE_COUNT", "30")
+    settings = Settings(_env_file=None)
+    assert settings.search_mode == "dense"
+    assert settings.rerank_enabled is False
+    assert settings.candidate_count == 30
+
+
+def test_langfuse_keys_are_read_without_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
+    settings = Settings(_env_file=None)
+    assert settings.langfuse_public_key == "pk-test"
+    assert settings.langfuse_secret_key is not None
+    assert settings.langfuse_secret_key.get_secret_value() == "sk-test"
+
+
+def test_empty_langfuse_keys_mean_tracing_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "")
+    settings = Settings(_env_file=None)
+    assert settings.langfuse_public_key is None
+    assert settings.langfuse_secret_key is None
+
+
+def test_secret_key_is_hidden_when_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-very-secret")
+    settings = Settings(_env_file=None)
+    for text in (repr(settings), str(settings), str(settings.model_dump())):
+        assert "sk-very-secret" not in text
+    monkeypatch.setenv("ARCHON_SEARCH_MODE", "sparse")
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None)
+    assert "sk-very-secret" not in str(error.value)
+
+
+def test_unknown_search_mode_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARCHON_SEARCH_MODE", "sparse")
+    with pytest.raises(ValidationError, match="search_mode"):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    "field", ["candidate_count", "source_count", "chunk_max_tokens", "context_window_tokens"]
+)
+def test_counts_must_be_positive(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        Settings(_env_file=None, **{field: 0})
+
+
+def test_history_turns_may_be_zero() -> None:
+    assert Settings(_env_file=None, history_turns=0).history_turns == 0
+
+
+def test_source_count_cannot_exceed_candidate_count() -> None:
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None, candidate_count=50, source_count=60)
+    assert "source_count" in str(error.value)
+    assert "candidate_count" in str(error.value)
+
+
+def test_settings_are_immutable() -> None:
+    settings = Settings(_env_file=None)
+    with pytest.raises(ValidationError):
+        settings.search_mode = "dense"
+
+
+def test_variant_copy_changes_only_the_update() -> None:
+    settings = Settings(_env_file=None)
+    variant = settings.model_copy(update={"search_mode": "dense"})
+    assert variant.search_mode == "dense"
+    unchanged = {"exclude": {"search_mode"}}
+    assert variant.model_dump(**unchanged) == settings.model_dump(**unchanged)
+
+
+def test_get_settings_returns_one_shared_instance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here: the developer's file is never read
+    assert get_settings() is get_settings()
