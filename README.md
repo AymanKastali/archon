@@ -26,7 +26,7 @@ flowchart LR
 
     subgraph answering ["Answering graph (LangGraph)"]
         direction LR
-        condense["Condense<br/>follow-up"] --> retrieve["Retrieve<br/>hybrid, RRF"] -- "~50 candidates" --> rerank["Rerank<br/>bge-reranker (CPU)"] -- "top 5–8" --> generate["Generate<br/>cites [n] only"] -- Markdown --> assemble["Assemble<br/>references, coverage"]
+        condense["Condense<br/>follow-up"] --> retrieve["Retrieve<br/>hybrid, RRF"] -- "~20 candidates" --> rerank["Rerank<br/>bge-reranker (CPU)"] -- "top 5–8" --> generate["Generate<br/>cites [n] only"] -- Markdown --> assemble["Assemble<br/>references, coverage"]
     end
 
     books --> ingest
