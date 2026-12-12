@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from itertools import batched
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Final, NoReturn, TypedDict, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from qdrant_client import QdrantClient, models
@@ -22,11 +22,12 @@ KEYWORD_MODEL = "Qdrant/bm25"
 RENAME_COLLECTION_ADVICE = "Set ARCHON_COLLECTION_NAME to a new name and ingest the books again."
 # Collection metadata key naming the embedding model the dense vectors came from.
 EMBEDDING_MODEL_KEY = "embedding_model"
-# Payload keys the store filters on or checks books with; `_StoredChunk` lists them all.
-BOOK_TITLE_KEY = "book_title"
-FINGERPRINT_KEY = "fingerprint"
+# Payload keys the store filters on or checks books with. `Final` makes each a literal type,
+# so the type checker rejects any key the payload TypedDicts below do not declare.
+BOOK_TITLE_KEY: Final = "book_title"
+FINGERPRINT_KEY: Final = "fingerprint"
 # Each point records how many chunks its book has, so a half-written book is detectable.
-BOOK_CHUNK_COUNT_KEY = "book_chunk_count"
+BOOK_CHUNK_COUNT_KEY: Final = "book_chunk_count"
 UPLOAD_BATCH_SIZE = 64
 # Far above the fewer-than-10 books Archon is built for; the facet default is 10.
 MAX_BOOKS = 1000
@@ -65,10 +66,15 @@ class LibraryStore:
         return self._collection_name
 
     def ensure_collection(self) -> None:
-        """Create the collection if it is missing; reject one built for another embedding model."""
-        if self._client.collection_exists(self._collection_name):
+        """Create the collection if it is missing, or check that an existing one was built by
+        Archon for this embedding model; either way make sure book titles are indexed."""
+        if not self._client.collection_exists(self._collection_name):
+            self._create_collection()
+        else:
             self._require_matching_collection()
-            return
+        self._index_book_titles()
+
+    def _create_collection(self) -> None:
         self._client.create_collection(
             self._collection_name,
             vectors_config={
@@ -82,32 +88,52 @@ class LibraryStore:
             # Two models can share a vector size yet place texts differently: record which.
             metadata={EMBEDDING_MODEL_KEY: self._embedding_model},
         )
-        self._client.create_payload_index(
-            self._collection_name, BOOK_TITLE_KEY, models.PayloadSchemaType.KEYWORD
-        )
 
     def _require_matching_collection(self) -> None:
         config = self._client.get_collection(self._collection_name).config
-        self._require_matching_dimension(config.params.vectors)
+        self._require_matching_dense_vectors(config.params.vectors)
+        self._require_keyword_vectors(config.params.sparse_vectors)
         self._require_matching_embedding_model(config.metadata or {})
 
-    def _require_matching_dimension(
+    def _require_matching_dense_vectors(
         self, vectors: models.VectorParams | dict[str, models.VectorParams] | None
     ) -> None:
         if not isinstance(vectors, dict) or DENSE_VECTOR not in vectors:
+            self._reject_missing_vector(DENSE_VECTOR)
+        dense = vectors[DENSE_VECTOR]
+        if dense.size != self._dimension:
             message = (
-                f"Collection {self._collection_name!r} has no {DENSE_VECTOR!r} vector, so Archon "
-                f"did not create it. {RENAME_COLLECTION_ADVICE}"
-            )
-            raise CollectionMismatchError(message)
-        stored_dimension = vectors[DENSE_VECTOR].size
-        if stored_dimension != self._dimension:
-            message = (
-                f"Collection {self._collection_name!r} holds vectors of size {stored_dimension}, "
+                f"Collection {self._collection_name!r} holds vectors of size {dense.size}, "
                 f"but the embedding model makes vectors of size {self._dimension}. "
                 f"{RENAME_COLLECTION_ADVICE}"
             )
             raise CollectionMismatchError(message)
+        if dense.distance != models.Distance.COSINE:
+            message = (
+                f"Collection {self._collection_name!r} compares vectors by {dense.distance.value} "
+                f"distance, not {models.Distance.COSINE.value}. {RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+
+    def _require_keyword_vectors(
+        self, sparse_vectors: dict[str, models.SparseVectorParams] | None
+    ) -> None:
+        if not sparse_vectors or KEYWORD_VECTOR not in sparse_vectors:
+            self._reject_missing_vector(KEYWORD_VECTOR)
+        if sparse_vectors[KEYWORD_VECTOR].modifier != models.Modifier.IDF:
+            # Without inverse document frequency, common words would weigh as much as rare ones.
+            message = (
+                f"Collection {self._collection_name!r} scores {KEYWORD_VECTOR!r} keywords without "
+                f"IDF. {RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+
+    def _reject_missing_vector(self, vector_name: str) -> NoReturn:
+        message = (
+            f"Collection {self._collection_name!r} has no {vector_name!r} vector, so Archon "
+            f"did not create it. {RENAME_COLLECTION_ADVICE}"
+        )
+        raise CollectionMismatchError(message)
 
     def _require_matching_embedding_model(self, metadata: dict[str, Any]) -> None:
         stored_model = metadata.get(EMBEDDING_MODEL_KEY)
@@ -124,6 +150,13 @@ class LibraryStore:
             )
             raise CollectionMismatchError(message)
 
+    def _index_book_titles(self) -> None:
+        # Qdrant ignores a request for an index that exists, so this also repairs a collection
+        # whose creation was cut off before its index, without which `indexed_books` fails.
+        self._client.create_payload_index(
+            self._collection_name, BOOK_TITLE_KEY, models.PayloadSchemaType.KEYWORD, wait=True
+        )
+
     def indexed_books(self) -> dict[str, str]:
         """Title -> fingerprint of every book whose chunks are all stored."""
         facet = self._client.facet(
@@ -139,7 +172,7 @@ class LibraryStore:
                 fingerprints_by_title[book_title] = book_record[FINGERPRINT_KEY]
         return fingerprints_by_title
 
-    def _book_record(self, book_title: str) -> dict[str, Any] | None:
+    def _book_record(self, book_title: str) -> _BookRecord | None:
         """Fingerprint and chunk count, as stored on one of the book's points."""
         points, _ = self._client.scroll(
             self._collection_name,
@@ -149,7 +182,7 @@ class LibraryStore:
         )
         if not points:
             return None  # removed since the facet was counted, e.g. by a concurrent re-ingest
-        return points[0].payload
+        return cast("_BookRecord", points[0].payload)  # asked for exactly these two keys
 
     def replace_book(
         self,
@@ -314,8 +347,15 @@ def _chunk_from_payload(stored: _StoredChunk) -> Chunk:
     return Chunk(text=stored["text"], heading_path=stored["heading_path"], location=location)
 
 
-class _StoredChunk(TypedDict):
-    """A point's payload: the chunk and its location, plus what marks its book complete."""
+class _BookRecord(TypedDict):
+    """What every point of a book records about the whole book, to tell when it is complete."""
+
+    fingerprint: str
+    book_chunk_count: int
+
+
+class _StoredChunk(_BookRecord):
+    """A point's payload: the chunk and its location, plus the book record."""
 
     book_title: str
     page_start: int
@@ -326,10 +366,8 @@ class _StoredChunk(TypedDict):
     section: str | None
     heading_path: str
     text: str
-    fingerprint: str
-    book_chunk_count: int
 
 
 class CollectionMismatchError(Exception):
-    """The existing collection was not built for this embedding model (another vector size or
-    model name), so its vectors cannot be searched."""
+    """The existing collection was not built by Archon for this embedding model (missing vectors,
+    another vector size, distance or model name), so it cannot be searched."""

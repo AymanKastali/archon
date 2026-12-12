@@ -80,7 +80,10 @@ error-on-warning = true
 [tool.pytest]
 testpaths = ["tests"]
 addopts = ["--cov=archon", "--cov-report=term-missing", "--cov-fail-under=80"]
-markers = ["integration: needs running services (Qdrant, Ollama) or downloaded models; not run by make test"]
+markers = [
+    "integration: needs running services (Qdrant, Ollama) or downloaded models; not run by make test",
+    "qdrant: an integration test that needs only Qdrant; run by make test-qdrant, and in CI",
+]
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["ignore::DeprecationWarning:deepeval.*"]
 

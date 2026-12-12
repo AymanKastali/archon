@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-all check audit clean
+.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit clean
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -26,6 +26,9 @@ typecheck: ## Type-check the source with ty
 
 test: ## Run unit tests with coverage (skips integration tests)
 	uv run pytest -m "not integration"
+
+test-qdrant: ## Run the integration tests that need only Qdrant (skipped when it is down, except in CI)
+	uv run pytest -m qdrant --no-cov
 
 test-all: ## Run every test, including those that need Qdrant and Ollama
 	uv run pytest

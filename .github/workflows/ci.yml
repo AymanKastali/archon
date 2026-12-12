@@ -16,6 +16,12 @@ jobs:
   check:
     name: Every git hook (make check)
     runs-on: ubuntu-latest
+    services:
+      # For the qdrant-tests hook; keep the version equal to docker-compose.yml's.
+      qdrant:
+        image: qdrant/qdrant:v1.20.3
+        ports:
+          - 6333:6333
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
