@@ -47,6 +47,12 @@ def test_chapters_on_the_same_page_pick_the_later_one() -> None:
     assert locate("DDIA", [5], [], book).chapter == "Ch2"
 
 
+def test_section_entry_before_first_chapter_belongs_to_no_chapter() -> None:
+    book = structure((2, "Preface note", 1), (1, "Ch1", 5))
+    location = locate("DDIA", [6], [], book)
+    assert (location.chapter, location.section) == ("Ch1", None)
+
+
 def test_chunk_before_first_chapter_uses_headings() -> None:
     location = locate("DDIA", [2], ["Copyright"], structure((1, "Ch1", 5)))
     assert (location.chapter, location.section) == ("Copyright", None)

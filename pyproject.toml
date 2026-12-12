@@ -63,6 +63,7 @@ ignore = [
     "COM812", # conflicts with the formatter
     "ISC001", # conflicts with the formatter
     "CPY",    # no per-file copyright headers
+    "RET504", # a result is named before it is returned, so its meaning reads at a glance
 ]
 
 # The reference label format uses the en dash and the › heading separator on purpose.
@@ -115,10 +116,10 @@ exhaustive = true
 
 # Inside library/: each line may import only from the lines below it.
 [[tool.importlinter.contracts]]
-name = "library: ingestion, store, chunking | embedder, book structure | chunks, locations, books"
+name = "library: ingestion, store, chunking | embedder, book structure | chunks, locations, books, text"
 type = "layers"
 containers = ["archon.library"]
-layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)"]
+layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)", "(text)"]
 
 # Inside answering/: each line may import only from the lines below it.
 [[tool.importlinter.contracts]]

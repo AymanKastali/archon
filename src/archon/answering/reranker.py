@@ -27,15 +27,19 @@ class Reranker:
         cross-encoder score from 0 to 1. Always the top `keep`, however low they score."""
         if not candidates:
             return []
+        contextualized_texts = [candidate.chunk.contextualized_text for candidate in candidates]
         best_first = self._model.rank(
             question,
-            [candidate.chunk.contextualized_text for candidate in candidates],
+            contextualized_texts,
             top_k=keep,
             batch_size=PAIR_BATCH_SIZE,
             show_progress_bar=False,
         )
         reranked = []
-        for result in best_first:
-            candidate = candidates[int(result["corpus_id"])]
-            reranked.append(replace(candidate, score=float(result["score"])))
+        for ranking in best_first:
+            candidate_position = int(ranking["corpus_id"])
+            cross_encoder_score = float(ranking["score"])
+            candidate = candidates[candidate_position]
+            reranked_candidate = replace(candidate, score=cross_encoder_score)
+            reranked.append(reranked_candidate)
         return reranked

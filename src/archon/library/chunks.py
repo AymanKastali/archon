@@ -20,7 +20,8 @@ def build_chunk(
 ) -> Chunk:
     """The chunk of `text` on `pages`, located in the book and headed by its chapter and section."""
     location = locate(book_title, pages, headings, structure)
-    return Chunk(text=text, heading_path=location.heading_path(), location=location)
+    heading_path = location.heading_path()
+    return Chunk(text=text, heading_path=heading_path, location=location)
 
 
 @dataclass(frozen=True)

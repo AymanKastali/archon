@@ -57,8 +57,10 @@ class BookChunker:
         except ConversionError as error:
             message = f"{book.path.name}: Docling could not read this PDF"
             raise UnreadableBookError(message) from error
-        if result.status == ConversionStatus.PARTIAL_SUCCESS:
-            raise UnreadableBookError(_partial_conversion_message(book, result))
+        was_read_only_in_part = result.status == ConversionStatus.PARTIAL_SUCCESS
+        if was_read_only_in_part:
+            message = _partial_conversion_message(book, result)
+            raise UnreadableBookError(message)
         return result.document
 
 
@@ -79,16 +81,23 @@ def chunks_from_document(
         passage = DocChunk.model_validate(docling_chunk)
         text = passage.text.strip()
         pages = _page_positions_of(passage)
-        if not text or not pages:
+        is_blank = not text
+        is_on_no_page = not pages
+        if is_blank or is_on_no_page:
             continue
         headings = passage.meta.headings or []  # Docling gives None for a passage under no heading
-        chunks.append(build_chunk(book_title, text, headings, pages, structure))
+        chunk = build_chunk(book_title, text, headings, pages, structure)
+        chunks.append(chunk)
     return chunks
 
 
 def _page_positions_of(passage: DocChunk) -> list[int]:
     """The page positions of every item in the passage (Docling numbers pages from 1)."""
-    return [provenance.page_no for item in passage.meta.doc_items for provenance in item.prov]
+    page_positions: list[int] = []
+    for item in passage.meta.doc_items:
+        item_page_positions = [provenance.page_no for provenance in item.prov]
+        page_positions.extend(item_page_positions)
+    return page_positions
 
 
 class BookWithoutTextError(ValueError):

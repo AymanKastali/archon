@@ -94,8 +94,8 @@ practice throughout.
   threshold, if the evaluation asks for one, would need that scale. The
   default is kept, not set explicitly.
 - **Batch size 16**, as in the embedder: each pair is up to about 900 tokens on
-  CPU, so 16 keeps memory modest and still keeps the cores busy. Fifty
-  candidates take four batches.
+  CPU, so 16 keeps memory modest and still keeps the cores busy. The
+  default 20 candidates take two batches.
 - Each returned candidate is the input candidate with its `score` replaced by
   the cross-encoder score (`dataclasses.replace`). `Candidate` stays frozen.
   Its comment changes to say what the score means at each stage: RRF or
