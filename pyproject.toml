@@ -128,3 +128,9 @@ name = "Only chunking imports Docling"
 type = "protected"
 protected_modules = ["docling", "docling_core"]
 allowed_importers = ["archon.library.chunking"]
+
+[[tool.importlinter.contracts]]
+name = "Only the embedder imports sentence-transformers"
+type = "protected"
+protected_modules = ["sentence_transformers"]
+allowed_importers = ["archon.library.embedder"]

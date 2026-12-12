@@ -1,0 +1,143 @@
+import math
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+
+from archon.library import embedder
+from archon.library.embedder import TextEmbedder
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+@dataclass
+class StubModel:
+    """Records how the embedder builds and calls sentence-transformers' model."""
+
+    dimension: int | None = 3
+    model_name: str | None = None
+    init_kwargs: dict[str, object] = field(default_factory=dict)
+    document_calls: list[dict[str, object]] = field(default_factory=list)
+    query_calls: list[tuple[str, dict[str, object]]] = field(default_factory=list)
+
+
+@pytest.fixture
+def stub_model(monkeypatch: pytest.MonkeyPatch) -> StubModel:
+    stub = StubModel()
+
+    class StubSentenceTransformer:
+        def __init__(self, model_name_or_path: str, **kwargs: object) -> None:
+            stub.model_name = model_name_or_path
+            stub.init_kwargs = kwargs
+
+        def get_embedding_dimension(self) -> int | None:
+            return stub.dimension
+
+        def encode_document(self, texts: Sequence[str], **kwargs: object) -> np.ndarray:
+            stub.document_calls.append(kwargs)
+            rows = [[float(i), 0.0, 0.0] for i in range(len(texts))]
+            return np.array(rows, dtype=np.float32).reshape(len(texts), 3)
+
+        def encode_query(self, text: str, **kwargs: object) -> np.ndarray:
+            stub.query_calls.append((text, kwargs))
+            return np.array([1.0, 0.0, 0.0], dtype=np.float32)
+
+    monkeypatch.setattr(embedder, "SentenceTransformer", StubSentenceTransformer)
+    return stub
+
+
+def test_model_is_loaded_with_given_name_and_device(stub_model: StubModel) -> None:
+    TextEmbedder("BAAI/bge-m3", "cpu")
+    assert stub_model.model_name == "BAAI/bge-m3"
+    assert stub_model.init_kwargs == {"device": "cpu"}
+
+
+def test_dimension_comes_from_model(stub_model: StubModel) -> None:
+    stub_model.dimension = 1024
+    assert TextEmbedder("BAAI/bge-m3", "cpu").dimension == 1024
+
+
+def test_model_without_fixed_dimension_is_rejected(stub_model: StubModel) -> None:
+    stub_model.dimension = None
+    with pytest.raises(ValueError, match="BAAI/bge-m3"):
+        TextEmbedder("BAAI/bge-m3", "cpu")
+
+
+def test_embed_chunks_encodes_documents_normalized_in_batches_of_16(
+    stub_model: StubModel,
+) -> None:
+    TextEmbedder("BAAI/bge-m3", "cpu").embed_chunks(["a", "b"])
+    [call] = stub_model.document_calls
+    assert call["batch_size"] == 16
+    assert call["normalize_embeddings"] is True
+    assert call["show_progress_bar"] is False
+    assert stub_model.query_calls == []
+
+
+@pytest.mark.usefixtures("stub_model")
+def test_embed_chunks_returns_one_list_per_text_in_order() -> None:
+    vectors = TextEmbedder("BAAI/bge-m3", "cpu").embed_chunks(("a", "b", "c"))
+    assert vectors == [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]
+
+
+@pytest.mark.usefixtures("stub_model")
+def test_embed_chunks_of_nothing_returns_empty_list() -> None:
+    assert TextEmbedder("BAAI/bge-m3", "cpu").embed_chunks([]) == []
+
+
+def test_embed_question_encodes_query_normalized(stub_model: StubModel) -> None:
+    vector = TextEmbedder("BAAI/bge-m3", "cpu").embed_question("What is Raft?")
+    assert vector == [1.0, 0.0, 0.0]
+    [(text, kwargs)] = stub_model.query_calls
+    assert text == "What is Raft?"
+    assert kwargs["normalize_embeddings"] is True
+    assert kwargs["show_progress_bar"] is False
+    assert stub_model.document_calls == []
+
+
+@pytest.mark.usefixtures("stub_model")
+def test_vectors_are_plain_python_floats() -> None:
+    text_embedder = TextEmbedder("BAAI/bge-m3", "cpu")
+    [chunk_vector] = text_embedder.embed_chunks(["a"])
+    question_vector = text_embedder.embed_question("q")
+    assert all(type(number) is float for number in [*chunk_vector, *question_vector])
+
+
+@pytest.fixture(scope="module")
+def bge_m3() -> TextEmbedder:
+    return TextEmbedder("BAAI/bge-m3", "cpu")
+
+
+def _dot(first: Sequence[float], second: Sequence[float]) -> float:
+    return sum(a * b for a, b in zip(first, second, strict=True))
+
+
+@pytest.mark.integration
+def test_bge_m3_embeds_into_1024_normalized_dimensions(bge_m3: TextEmbedder) -> None:
+    raft, b_tree = bge_m3.embed_chunks(
+        [
+            "Raft elects one leader per term by majority vote.",
+            "A B-tree index keeps keys sorted on disk pages.",
+        ]
+    )
+    question = bge_m3.embed_question("How does a cluster elect a leader?")
+    assert bge_m3.dimension == 1024
+    for vector in (raft, b_tree, question):
+        assert len(vector) == 1024
+        assert math.hypot(*vector) == pytest.approx(1.0, abs=1e-5)
+    assert _dot(question, raft) > _dot(question, b_tree)
+
+
+@pytest.mark.integration
+def test_batched_vectors_match_one_at_a_time(bge_m3: TextEmbedder) -> None:
+    texts = [
+        "Quorums.",
+        " ".join(["Replication keeps a copy of the same data on several machines."] * 30),
+        "Partitioning splits a large dataset across nodes.",
+    ]
+    batched = bge_m3.embed_chunks(texts)
+    for text, vector in zip(texts, batched, strict=True):
+        [alone] = bge_m3.embed_chunks([text])
+        assert vector == pytest.approx(alone, abs=1e-4)
