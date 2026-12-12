@@ -1,0 +1,99 @@
+"""Splitting a book PDF into chunks along its own structure, with Docling."""
+
+from typing import TYPE_CHECKING
+
+from docling.datamodel.accelerator_options import AcceleratorOptions
+from docling.datamodel.base_models import ConversionStatus, InputFormat
+from docling.datamodel.pipeline_options import PdfPipelineOptions
+from docling.document_converter import DocumentConverter, PdfFormatOption
+from docling.exceptions import ConversionError
+from docling_core.transforms.chunker.doc_chunk import DocChunk
+from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
+from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+
+from archon.library.book_structure import read_book_structure
+from archon.library.chunks import build_chunk
+
+if TYPE_CHECKING:
+    from docling.datamodel.document import ConversionResult
+    from docling_core.types.doc import DoclingDocument
+
+    from archon.library.books import BookFile
+    from archon.library.chunks import Chunk
+    from archon.library.locations import BookStructure
+
+
+class BookChunker:
+    """Splits books into chunks sized for the embedder; Docling's models load once, here."""
+
+    def __init__(self, tokenizer_model: str, max_tokens: int, device: str) -> None:
+        # OCR stays off: the books are text PDFs. The device is explicit because Docling's
+        # "auto" would take the GPU, which the chat model needs.
+        pipeline_options = PdfPipelineOptions(
+            do_ocr=False,
+            do_table_structure=True,
+            accelerator_options=AcceleratorOptions(device=device),
+        )
+        pdf_options = PdfFormatOption(pipeline_options=pipeline_options)
+        self._converter = DocumentConverter(format_options={InputFormat.PDF: pdf_options})
+        tokenizer = HuggingFaceTokenizer.from_pretrained(
+            model_name=tokenizer_model, max_tokens=max_tokens
+        )
+        self._chunker = HybridChunker(tokenizer=tokenizer, merge_peers=True)
+
+    def chunk_book(self, book: BookFile) -> list[Chunk]:
+        """The book's chunks in reading order, located by its outline and printed page numbers."""
+        document = self._converted_document(book)
+        structure = read_book_structure(book.path)
+        chunks = chunks_from_document(document, book.title, structure, self._chunker)
+        if not chunks:
+            message = f"{book.path.name}: no text found; Archon reads text PDFs only (no OCR)"
+            raise BookWithoutTextError(message)
+        return chunks
+
+    def _converted_document(self, book: BookFile) -> DoclingDocument:
+        try:
+            result = self._converter.convert(book.path)
+        except ConversionError as error:
+            message = f"{book.path.name}: Docling could not read this PDF"
+            raise UnreadableBookError(message) from error
+        if result.status == ConversionStatus.PARTIAL_SUCCESS:
+            raise UnreadableBookError(_partial_conversion_message(book, result))
+        return result.document
+
+
+def _partial_conversion_message(book: BookFile, result: ConversionResult) -> str:
+    message = f"{book.path.name}: Docling read only part of this PDF"
+    details = "; ".join(error.error_message for error in result.errors)
+    if not details:
+        return message
+    return f"{message}: {details}"
+
+
+def chunks_from_document(
+    document: DoclingDocument, book_title: str, structure: BookStructure, chunker: HybridChunker
+) -> list[Chunk]:
+    """The document's chunks in reading order; blank ones and ones on no page are skipped."""
+    chunks: list[Chunk] = []
+    for docling_chunk in chunker.chunk(document):
+        passage = DocChunk.model_validate(docling_chunk)
+        text = passage.text.strip()
+        pages = _page_positions_of(passage)
+        if not text or not pages:
+            continue
+        headings = passage.meta.headings or []  # Docling gives None for a passage under no heading
+        chunks.append(build_chunk(book_title, text, headings, pages, structure))
+    return chunks
+
+
+def _page_positions_of(passage: DocChunk) -> list[int]:
+    """The page positions of every item in the passage (Docling numbers pages from 1)."""
+    return [provenance.page_no for item in passage.meta.doc_items for provenance in item.prov]
+
+
+class BookWithoutTextError(ValueError):
+    """A book gave no chunks, e.g. a scanned book: it never ingests as an empty book."""
+
+
+class UnreadableBookError(ValueError):
+    """Docling failed to read a book, or read only part of it, which would leave pages out."""

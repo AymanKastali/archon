@@ -48,7 +48,8 @@ src/archon/
     books.py               BookFile, find_books(), fingerprint
     locations.py           OutlineEntry, BookStructure, Location, Bookmark, build_outline(), locate()
     book_structure.py      read_book_structure() (pypdfium2 wrapper)
-    chunking.py            Chunk, chunk_book() (Docling wrapper)
+    chunks.py              Chunk, build_chunk()
+    chunking.py            BookChunker, BookWithoutTextError, UnreadableBookError (Docling wrapper)
     embedder.py            TextEmbedder (sentence-transformers wrapper, bge-m3)
     store.py               Candidate, LibraryStore (qdrant-client wrapper)
     ingestion.py           IngestionReport, ingest_library()
@@ -82,14 +83,14 @@ eval/golden_set.jsonl (owner-reviewed), eval/results.md (generated)
 
 Append each block to `pyproject.toml` in the task named. A contract that names a module that does not exist yet fails `lint-imports`, so none can be added early. `include_external_packages = true` and the top-level layers contract (with `(ingest)`) are already in place.
 
-**Task 2** (Task 3 adds `(book_structure)`) — layers inside `library/` (layers in parentheses are optional until their module exists):
+**Task 2** (Task 3 adds `(book_structure)`, Task 4 adds `(chunks)`) — layers inside `library/` (layers in parentheses are optional until their module exists):
 
 ```toml
 [[tool.importlinter.contracts]]
 name = "library: ingestion, store, chunking | embedder, book structure, locations, books"
 type = "layers"
 containers = ["archon.library"]
-layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure)", "(locations)", "(books)"]
+layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)"]
 ```
 
 **Tasks 3, 4, 5, 6, 7, 11, 12, 13** — one protected contract per wrapped library, added by the task that creates its wrapper (Task 7 adds `archon.answering.reranker` to the sentence-transformers contract Task 5 created):
@@ -204,20 +205,11 @@ Done by `docs/superpowers/plans/2026-12-12-archon-locations.md` (spec: `docs/sup
 
 ### Task 4: Chunking with Docling
 
-**Files:** Create `src/archon/library/chunking.py`, `tests/library/test_chunking.py`; modify `pyproject.toml` (Import contracts: Docling).
+Done by `docs/superpowers/plans/2026-12-12-archon-chunking.md` (spec: `docs/superpowers/specs/2026-12-12-archon-chunking-design.md`).
 
 **Interfaces:**
-- Consumes: `BookFile`, `Location`, `BookStructure`, `read_book_structure`, `locate`.
-- Produces: `@dataclass(frozen=True) class Chunk: text: str; heading_path: str; location: Location` with property `contextualized_text -> str` = `f"{heading_path}\n\n{text}"`; `chunk_book(book: BookFile, tokenizer_model: str, max_tokens: int) -> list[Chunk]`; and the pure helper `build_chunk(book_title: str, text: str, headings: Sequence[str], pages: Sequence[int], structure: BookStructure) -> Chunk`.
-- `heading_path` = `" › ".join([book_title, chapter, section])` skipping missing parts (uses the *located* chapter/section, so outline titles appear when present).
-- `chunk_book`: `DocumentConverter().convert(book.path).document`; `HybridChunker(tokenizer=HuggingFaceTokenizer.from_pretrained(model_name=tokenizer_model, max_tokens=max_tokens), merge_peers=True)` (callers pass `settings.embedding_model` and `settings.chunk_max_tokens`); for each chunk take `chunk.text`, `chunk.meta.headings or []`, pages from `item.prov[*].page_no` over `chunk.meta.doc_items`; skip chunks with blank text or no pages. Read `read_book_structure(book.path)` once per book.
-
-- [ ] **Step 1: Write failing unit tests for `build_chunk`:** `test_heading_path_uses_outline_titles`, `test_heading_path_book_only_when_unknown` (`"DDIA"`), `test_contextualized_text_prefixes_heading_path`.
-- [ ] **Step 2: Write integration test** `test_chunk_book_on_generated_pdf` (`@pytest.mark.integration`): 3-page PDF with outline → every chunk has `page_start >= 1`, chapter from outline, non-empty text.
-- [ ] **Step 3: Run** unit tests — FAIL.
-- [ ] **Step 4: Implement.**
-- [ ] **Step 5: Run** gate, then `uv run pytest -m integration --no-cov tests/library/test_chunking.py` — PASS (first run downloads Docling models).
-- [ ] **Step 6: Commit** `feat(library): structure-aware chunking with Docling`.
+- Produces (`library/chunks.py`): `@dataclass(frozen=True) class Chunk: text: str; heading_path: str; location: Location` with property `contextualized_text -> str` = `f"{heading_path}\n\n{text}"`; `build_chunk(book_title: str, text: str, headings: Sequence[str], pages: Sequence[int], structure: BookStructure) -> Chunk` (heading path `Book › Chapter › Section` from the located chapter and section).
+- Produces (`library/chunking.py`, the Docling wrapper): `class BookChunker` with `__init__(self, tokenizer_model: str, max_tokens: int, device: str)` and `chunk_book(self, book: BookFile) -> list[Chunk]` (OCR off, table structure on, Docling on `device`); `chunks_from_document(document, book_title, structure, chunker) -> list[Chunk]`; `BookWithoutTextError` (no chunks) and `UnreadableBookError` (failed or partial conversion), both `ValueError`s naming the file.
 
 ---
 
@@ -240,7 +232,7 @@ Done by `docs/superpowers/plans/2026-12-12-archon-locations.md` (spec: `docs/sup
 **Files:** Create `src/archon/library/store.py`, `tests/library/test_store.py`, `docker-compose.yml` (Qdrant service only for now); modify `pyproject.toml` (Import contracts: qdrant-client).
 
 **Interfaces:**
-- Consumes: `Chunk`, `Location`, `SearchMode`.
+- Consumes: `Chunk` (from `chunks.py`), `Location`, `SearchMode`.
 - Produces:
   - `@dataclass(frozen=True) class Candidate: chunk: Chunk; score: float`.
   - `class LibraryStore` with `__init__(self, client: QdrantClient, collection_name: str, dimension: int)`, `@classmethod connect(cls, url: str, collection_name: str, dimension: int) -> LibraryStore` (builds the `QdrantClient`, so callers never import qdrant-client), and:
@@ -264,7 +256,7 @@ Done by `docs/superpowers/plans/2026-12-12-archon-locations.md` (spec: `docs/sup
 
 **Interfaces:**
 - Consumes: `Candidate`.
-- Produces: `class Reranker` with `__init__(self, model_name: str, device: str)`, `rerank(self, question: str, candidates: Sequence[Candidate], keep: int) -> list[Candidate]` — `CrossEncoder.rank(question, [c.chunk.contextualized_text …], top_k=keep)`, returns candidates in new order with the cross-encoder score. Conftest: `FakeReranker` (reverses order, keeps `keep`).
+- Produces: `class Reranker` with `__init__(self, model_name: str, device: str)`, `rerank(self, question: str, candidates: Sequence[Candidate], keep: int) -> list[Candidate]` — `CrossEncoder.rank(question, [c.chunk.contextualized_text …], top_k=keep)`, returns candidates in new order with the cross-encoder score. Build it as `CrossEncoder(model_name, device=device, max_length=1024)`, so a question plus a contextualized chunk (up to ~800 tokens plus its heading path) is scored whole. Conftest: `FakeReranker` (reverses order, keeps `keep`).
 
 - [ ] **Steps:** failing tests with a stub `CrossEncoder` (`test_rerank_orders_by_cross_encoder_score_and_keeps_n`, `test_rerank_empty_candidates_returns_empty` — must not call the model); FAIL → implement → gate PASS → commit `feat(answering): cross-encoder reranker`.
 
@@ -275,9 +267,9 @@ Done by `docs/superpowers/plans/2026-12-12-archon-locations.md` (spec: `docs/sup
 **Files:** Create `src/archon/library/ingestion.py`, `src/archon/ingest.py`, `tests/library/test_ingestion.py`, `tests/test_ingest.py`. Modify `pyproject.toml`: `[project.scripts] archon-ingest = "archon.ingest:main"`.
 
 **Interfaces:**
-- Consumes: `find_books`, `chunk_book`, `TextEmbedder`, `LibraryStore`.
-- Produces: `@dataclass class IngestionReport: added: list[str]; replaced: list[str]; skipped: list[str]; removed: list[str]; empty: list[str]`; `ingest_library(books: Sequence[BookFile], store: LibraryStore, embedder: TextEmbedder, chunk: Callable[[BookFile], list[Chunk]]) -> IngestionReport` in `library/ingestion.py`; `main() -> None` in the entry point `ingest.py` (layer 1): `get_settings()`, `find_books(settings.books_dir)`, `TextEmbedder(settings.embedding_model, settings.model_device)`, `LibraryStore.connect(settings.qdrant_url, settings.collection_name, embedder.dimension)`, `ensure_collection()`, `ingest_library(..., chunk=partial(chunk_book, tokenizer_model=settings.embedding_model, max_tokens=settings.chunk_max_tokens))`, then prints the report.
-- Rules: unchanged fingerprint → skipped; new title → added; changed fingerprint → replaced; indexed title not on disk → `remove_book` and reported removed; zero chunks (e.g. scanned PDF) → reported empty, nothing stored.
+- Consumes: `find_books`, `BookChunker`, `BookWithoutTextError`, `UnreadableBookError`, `TextEmbedder`, `LibraryStore`.
+- Produces: `@dataclass class IngestionReport: added: list[str]; replaced: list[str]; skipped: list[str]; removed: list[str]; empty: list[str]`; `ingest_library(books: Sequence[BookFile], store: LibraryStore, embedder: TextEmbedder, chunk: Callable[[BookFile], list[Chunk]]) -> IngestionReport` in `library/ingestion.py`; `main() -> None` in the entry point `ingest.py` (layer 1): `get_settings()`, `find_books(settings.books_dir)`, `TextEmbedder(settings.embedding_model, settings.model_device)`, `LibraryStore.connect(settings.qdrant_url, settings.collection_name, embedder.dimension)`, `ensure_collection()`, `ingest_library(..., chunk=BookChunker(settings.embedding_model, settings.chunk_max_tokens, settings.model_device).chunk_book)` (one `BookChunker` per run, so Docling's models load once), then prints the report.
+- Rules: unchanged fingerprint → skipped; new title → added; changed fingerprint → replaced; indexed title not on disk → `remove_book` and reported removed; `BookWithoutTextError` (e.g. scanned PDF) → reported empty, nothing stored; `UnreadableBookError` → reported with its message, nothing stored (whether the run then continues is decided in Task 8).
 
 - [ ] **Steps:** failing tests with `FakeEmbedder`, an in-memory fake store and a fake `chunk` callable: `test_new_book_is_added`, `test_unchanged_book_is_skipped_without_chunking`, `test_changed_book_is_replaced`, `test_deleted_book_is_removed` (Review Focus 5), `test_book_without_text_is_reported_empty`, and in `tests/test_ingest.py` `test_main_prints_report` (parts monkeypatched); FAIL → implement → gate PASS → manual check: put one real book in `data/books/`, run `uv run archon-ingest` twice, second run reports it skipped → commit `feat(library): idempotent ingestion command`.
 
@@ -289,7 +281,7 @@ Done by `docs/superpowers/plans/2026-12-12-archon-locations.md` (spec: `docs/sup
 
 **Interfaces:**
 - Produces (Pydantic, frozen):
-  - `sources.py`: `class Source(BaseModel): number: int; chunk: Chunk` (`Chunk`/`Location` are dataclasses; use `ConfigDict(arbitrary_types_allowed=True)` or Pydantic dataclass support). Kept out of `answer.py` so the UI, which imports `answer.py`, never pulls in Docling through `chunking.py`.
+  - `sources.py`: `class Source(BaseModel): number: int; chunk: Chunk` (`Chunk`/`Location` are dataclasses; use `ConfigDict(arbitrary_types_allowed=True)` or Pydantic dataclass support). Kept out of `answer.py` so the UI, which imports `answer.py`, never pulls in the store or Docling; `Chunk` itself lives in the Docling-free `chunks.py`.
   - `answer.py`: `GENERAL_KNOWLEDGE_HEADING = "General knowledge — not from your books"` (shared by prompts and assembly, which may not import each other); `class ChatTurn(BaseModel): role: Literal["user", "assistant"]; content: str`;
   - `class Reference(BaseModel): number: int; location: Location; label: str`.
   - `class Coverage(StrEnum): COVERED = "covered"; PARTIALLY_COVERED = "partially covered"; NOT_COVERED = "not covered"`.
