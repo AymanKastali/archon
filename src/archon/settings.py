@@ -1,3 +1,5 @@
+"""Archon's settings: one validated, read-once view of the environment and `.env`."""
+
 from functools import cache
 from pathlib import Path
 from typing import Literal
@@ -39,6 +41,7 @@ class Settings(BaseSettings):
     # CPU by default: the chat model fills the 8 GB GPU.
     model_device: str = "cpu"
     chunk_max_tokens: PositiveInt = 800
+    # candidate_count stays above source_count: a field validator sees only earlier fields.
     candidate_count: PositiveInt = 50
     source_count: PositiveInt = 6
     history_turns: NonNegativeInt = 4
@@ -57,7 +60,7 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_key_means_no_key(cls, value: object) -> object:
         # .env.example ships the keys empty; tracing stays off until both are set.
-        return value or None
+        return None if value == "" else value
 
     # A field validator, not a model validator: a failing model validator puts every
     # raw input, the Langfuse secret included, into the error.
@@ -65,7 +68,9 @@ class Settings(BaseSettings):
     @classmethod
     def _sources_come_from_candidates(cls, source_count: int, info: ValidationInfo) -> int:
         candidate_count = info.data.get("candidate_count")  # absent if it failed validation
-        if candidate_count is not None and source_count > candidate_count:
+        if candidate_count is None:
+            return source_count
+        if source_count > candidate_count:
             message = (
                 f"source_count ({source_count}) cannot exceed candidate_count ({candidate_count})"
             )
@@ -75,4 +80,6 @@ class Settings(BaseSettings):
 
 @cache
 def get_settings() -> Settings:
+    """The process-wide Settings, read once. Only entry points call this; everything else
+    receives values as arguments."""
     return Settings()
