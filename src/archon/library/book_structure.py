@@ -1,0 +1,81 @@
+"""A book's structure as its PDF records it: bookmarks and printed page numbers (via pypdfium2)."""
+
+from typing import TYPE_CHECKING
+
+import pypdfium2
+import pypdfium2_raw
+
+from archon.library.locations import Bookmark, BookStructure, build_outline
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from pypdfium2 import PdfBookmark, PdfDocument
+
+NO_PAGE_INDEX = -1  # what PDFium returns for a destination without a page
+
+
+def read_book_structure(pdf_path: Path) -> BookStructure:
+    """The book's chapters and sections, and the number printed on each of its pages."""
+    with pypdfium2.PdfDocument(pdf_path) as document:
+        outline = build_outline(_bookmarks(document))
+        return BookStructure(outline, _printed_page_numbers(document))
+
+
+def _bookmarks(document: PdfDocument) -> list[Bookmark]:
+    """The PDF's bookmarks in reading order, each with the page position it opens."""
+    return [
+        Bookmark(
+            depth=pdf_bookmark.level,
+            title=pdf_bookmark.get_title(),
+            page=_bookmark_page(document, pdf_bookmark),
+        )
+        for pdf_bookmark in document.get_toc()
+    ]
+
+
+def _bookmark_page(document: PdfDocument, bookmark: PdfBookmark) -> int | None:
+    """The page position a bookmark opens; None when it points at no page in this book."""
+    destination = _bookmark_destination(document, bookmark)
+    if destination is None:
+        return None
+    page_index = pypdfium2_raw.FPDFDest_GetDestPageIndex(document, destination)
+    if page_index == NO_PAGE_INDEX:
+        return None
+    return page_index + 1
+
+
+def _bookmark_destination(document: PdfDocument, bookmark: PdfBookmark) -> object | None:
+    """Where a bookmark leads: set on the bookmark itself, or else through its action."""
+    own_destination = pypdfium2_raw.FPDFBookmark_GetDest(document, bookmark)
+    if own_destination:
+        return own_destination
+    return _action_destination(document, bookmark)
+
+
+def _action_destination(document: PdfDocument, bookmark: PdfBookmark) -> object | None:
+    """Where the bookmark's "go to" action leads in this book; None for any other action, as a
+    link into another file points at pages of another document."""
+    action = pypdfium2_raw.FPDFBookmark_GetAction(bookmark)
+    if not action:
+        return None
+    if pypdfium2_raw.FPDFAction_GetType(action) != pypdfium2_raw.PDFACTION_GOTO:
+        return None
+    destination = pypdfium2_raw.FPDFAction_GetDest(document, action)
+    if not destination:  # PDFium returns a null pointer when the action has no destination
+        return None
+    return destination
+
+
+def _printed_page_numbers(document: PdfDocument) -> tuple[str, ...]:
+    """The printed page number of each page, in page order."""
+    return tuple(_printed_page_number(document, index) for index in range(len(document)))
+
+
+def _printed_page_number(document: PdfDocument, page_index: int) -> str:
+    """The page's label in the PDF; its page position where the PDF gives none."""
+    label = document.get_page_label(page_index)
+    if label:
+        return label
+    page_position = page_index + 1
+    return str(page_position)
