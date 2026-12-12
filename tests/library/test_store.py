@@ -9,7 +9,7 @@ from qdrant_client import QdrantClient, models
 from archon.library import store as store_module
 from archon.library.chunks import Chunk
 from archon.library.locations import Location
-from archon.library.store import CollectionMismatchError, LibraryStore
+from archon.library.store import CollectionMismatchError, LibraryStore, LibraryUnreachableError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -81,7 +81,9 @@ def test_connect_sends_documents_to_the_server(monkeypatch: pytest.MonkeyPatch) 
     client_class = MagicMock()
     monkeypatch.setattr(store_module, "QdrantClient", client_class)
     LibraryStore.connect("http://qdrant:6333", "library", 8, EMBEDDING_MODEL)
-    client_class.assert_called_once_with(url="http://qdrant:6333", cloud_inference=True)
+    client_class.assert_called_once_with(
+        url="http://qdrant:6333", cloud_inference=True, check_compatibility=False
+    )
 
 
 def existing_collection(
@@ -163,6 +165,24 @@ def test_indexed_books_leaves_out_a_book_missing_chunks() -> None:
 def test_indexed_books_leaves_out_a_book_removed_after_counting() -> None:
     client = stored_books(counted=3, book_record=[])
     assert LibraryStore(client, "library", 8, EMBEDDING_MODEL).indexed_books() == {}
+
+
+def test_stored_titles_include_a_book_missing_chunks() -> None:
+    client = stored_books(counted=2, book_record=book_record(book_chunk_count=3))
+    library_store = LibraryStore(client, "library", 8, EMBEDDING_MODEL)
+    assert library_store.stored_titles() == {"Book A"}
+    assert library_store.indexed_books() == {}
+
+
+def test_stored_titles_leave_out_a_title_counted_zero() -> None:
+    client = stored_books(counted=0, book_record=book_record(book_chunk_count=3))
+    assert LibraryStore(client, "library", 8, EMBEDDING_MODEL).stored_titles() == set()
+
+
+def test_unreachable_server_raises_library_unreachable() -> None:
+    library_store = LibraryStore.connect("http://localhost:1", "library", 8, EMBEDDING_MODEL)
+    with pytest.raises(LibraryUnreachableError, match="localhost:1"):
+        library_store.ensure_collection()
 
 
 def test_replace_book_rejects_mismatched_vectors() -> None:
@@ -313,6 +333,18 @@ def test_interrupted_book_is_not_reported_as_indexed(
     index_book(store, fake_embedder, "Book A", ["one", "two"])
     points, _ = qdrant.scroll(store.collection_name, limit=1)
     qdrant.delete(store.collection_name, points_selector=[points[0].id], wait=True)
+    assert store.indexed_books() == {}
+
+
+@pytest.mark.integration
+@pytest.mark.qdrant
+def test_stored_titles_include_incomplete_books(
+    store: LibraryStore, fake_embedder: FakeEmbedder, qdrant: QdrantClient
+) -> None:
+    index_book(store, fake_embedder, "Book A", ["one", "two", "three"])
+    points, _ = qdrant.scroll(store.collection_name, limit=1)
+    qdrant.delete(store.collection_name, points_selector=[points[0].id], wait=True)
+    assert store.stored_titles() == {"Book A"}
     assert store.indexed_books() == {}
 
 

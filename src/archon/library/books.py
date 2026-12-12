@@ -108,6 +108,10 @@ class EmptyBookTitleError(ValueError):
     """A file name leaves no title, and a book without a title cannot be cited."""
 
 
+class UnreadableBookError(ValueError):
+    """A book's PDF could not be read, or was read only in part, which would leave pages out."""
+
+
 @dataclass(frozen=True)
 class BookFile:
     title: str

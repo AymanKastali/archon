@@ -16,11 +16,10 @@ from docling_core.types.doc import (
 )
 
 from archon.library import chunking
-from archon.library.books import BookFile
+from archon.library.books import BookFile, UnreadableBookError
 from archon.library.chunking import (
     BookChunker,
     BookWithoutTextError,
-    UnreadableBookError,
     chunks_from_document,
 )
 from archon.library.locations import BookStructure
@@ -120,7 +119,7 @@ class FakeDocling:
     documents: dict[str, DoclingDocument] = field(default_factory=dict)
     status: ConversionStatus = ConversionStatus.SUCCESS
     errors: list[SimpleNamespace] = field(default_factory=list)
-    failure: ConversionError | None = None
+    failure: Exception | None = None
     format_options: dict | None = None
 
 
@@ -190,9 +189,29 @@ def test_conversion_failure_raises_unreadable_book(
 ) -> None:
     pdf = make_pdf(tmp_path / "broken.pdf", ["a"])
     fake_docling.failure = ConversionError("bad xref")
-    with pytest.raises(UnreadableBookError, match=r"broken\.pdf") as raised:
+    with pytest.raises(UnreadableBookError, match=r"broken\.pdf.*bad xref") as raised:
         BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Broken", pdf))
     assert raised.value.__cause__ is fake_docling.failure
+
+
+def test_pipeline_failure_raises_unreadable_book_with_its_cause(
+    tmp_path: Path, make_pdf: PdfMaker, fake_docling: FakeDocling
+) -> None:
+    pdf = make_pdf(tmp_path / "tangled.pdf", ["a"])
+    pipeline_error = RuntimeError("Pipeline StandardPdfPipeline failed")
+    pipeline_error.__cause__ = ValueError("reading order has a cycle")  # as `raise ... from`
+    fake_docling.failure = pipeline_error
+    with pytest.raises(UnreadableBookError, match=r"tangled\.pdf.*reading order has a cycle"):
+        BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Tangled", pdf))
+
+
+def test_conversion_failure_without_a_message_names_the_error(
+    tmp_path: Path, make_pdf: PdfMaker, fake_docling: FakeDocling
+) -> None:
+    pdf = make_pdf(tmp_path / "silent.pdf", ["a"])
+    fake_docling.failure = ConversionError()
+    with pytest.raises(UnreadableBookError, match=r"silent\.pdf.*: ConversionError$"):
+        BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Silent", pdf))
 
 
 def test_partial_conversion_raises_unreadable_book(
@@ -214,6 +233,16 @@ def test_partial_conversion_without_details_still_names_the_book(
     fake_docling.status = ConversionStatus.PARTIAL_SUCCESS
     with pytest.raises(UnreadableBookError, match=r"partial\.pdf"):
         BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Partial", pdf))
+
+
+def test_pdf_whose_structure_cannot_be_read_raises_unreadable_book(
+    tmp_path: Path, fake_docling: FakeDocling
+) -> None:
+    damaged = tmp_path / "broken.pdf"
+    damaged.write_bytes(b"%PDF-1.4 not really a pdf")
+    fake_docling.documents["broken.pdf"] = docling_document([("text", "alpha", 1)])
+    with pytest.raises(UnreadableBookError, match=r"broken\.pdf"):
+        BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Broken", damaged))
 
 
 def test_converter_runs_on_given_device_without_ocr(fake_docling: FakeDocling) -> None:

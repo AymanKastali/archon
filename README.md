@@ -93,3 +93,32 @@ passes CI. Dependabot proposes weekly updates.
 
 Books are copyrighted and never committed. Put your PDFs in `data/books/`
 (git-ignored). Tests use small generated fixtures only.
+
+### Ingesting the books
+
+```bash
+docker compose up -d qdrant
+make ingest            # or: uv run archon-ingest
+```
+
+The library then matches the folder: new books are added, changed ones
+replaced, unchanged ones skipped in seconds, and books whose file is gone are
+removed. Each step prints a progress line, and the run ends with a report that
+lists every book under what happened to it:
+
+| Heading | Meaning |
+|---|---|
+| Added / Replaced | the book is in the library and searchable (✓) |
+| Unchanged, skipped | already indexed with the same content |
+| Removed | the file is gone from the folder, so its chunks were deleted |
+| Not added: no text layer | a scanned PDF: run OCR on it, then ingest again |
+| Not added: the PDF could not be read | the reason is shown; an earlier version, if any, stays searchable |
+
+Exit status: `0` every book was accepted, `2` the run finished but some book
+was not added, `1` the run did not finish: it could not start (missing folder,
+Qdrant down), crashed, or was stopped with Ctrl+C. Run it again to finish; a
+book left half-stored is read again.
+
+Parsing and embedding run on the CPU by default, because the chat model fills
+the GPU. While Ollama is idle, ingesting on the GPU is faster:
+`ARCHON_MODEL_DEVICE=cuda uv run archon-ingest`.

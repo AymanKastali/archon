@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Final, NoReturn, TypedDict, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from archon.library.chunks import Chunk
 from archon.library.locations import Location
@@ -20,6 +21,7 @@ KEYWORD_VECTOR = "bm25"
 # Qdrant computes this BM25 model on the server, for chunks and questions alike.
 KEYWORD_MODEL = "Qdrant/bm25"
 RENAME_COLLECTION_ADVICE = "Set ARCHON_COLLECTION_NAME to a new name and ingest the books again."
+START_QDRANT_ADVICE = "Start it with: docker compose up -d qdrant"
 # Collection metadata key naming the embedding model the dense vectors came from.
 EMBEDDING_MODEL_KEY = "embedding_model"
 # Payload keys the store filters on or checks books with. `Final` makes each a literal type,
@@ -60,7 +62,9 @@ class LibraryStore:
     ) -> LibraryStore:
         """A store on the Qdrant server at `url`; nothing is sent until the first call."""
         # "cloud" inference means server-side: the server, not this process, computes BM25.
-        client = QdrantClient(url=url, cloud_inference=True)
+        # The version check is off: run in the background, it would print its own warning
+        # beside the store's one-line error when the server is down.
+        client = QdrantClient(url=url, cloud_inference=True, check_compatibility=False)
         return cls(client, collection_name, dimension, embedding_model)
 
     @property
@@ -70,12 +74,22 @@ class LibraryStore:
     def ensure_collection(self) -> None:
         """Create the collection if it is missing, or check that an existing one was built by
         Archon for this embedding model; either way make sure book titles are indexed."""
-        collection_exists = self._client.collection_exists(self._collection_name)
+        collection_exists = self._collection_exists()
         if collection_exists:
             self._require_matching_collection()
         else:
             self._create_collection()
         self._index_book_titles()
+
+    def _collection_exists(self) -> bool:
+        # Every run calls this first, so a server that is not running is reported here, in the
+        # library's terms; a server lost later in the run surfaces as qdrant-client's own error.
+        try:
+            return self._client.collection_exists(self._collection_name)
+        except ResponseHandlingException as error:
+            server_url = self._client.init_options.get("url")  # `connect` always sets it
+            message = f"Cannot reach Qdrant at {server_url} ({error}). {START_QDRANT_ADVICE}"
+            raise LibraryUnreachableError(message) from error
 
     def _require_matching_collection(self) -> None:
         config = self._client.get_collection(self._collection_name).config
@@ -169,23 +183,29 @@ class LibraryStore:
 
     def indexed_books(self) -> dict[str, str]:
         """Title -> fingerprint of every book whose chunks are all stored."""
-        facet = self._client.facet(
-            self._collection_name, BOOK_TITLE_KEY, limit=MAX_BOOKS, exact=True
-        )
         fingerprints_by_title: dict[str, str] = {}
-        # An exact facet still lists a removed book's title, with a count of 0.
-        stored_books = [title_count for title_count in facet.hits if title_count.count > 0]
-        for title_count in stored_books:
-            book_title = str(title_count.value)
+        for book_title, stored_chunk_count in self._chunk_counts_by_title().items():
             book_record = self._book_record(book_title)
             if book_record is None:
                 continue
-            stored_chunk_count = title_count.count
             has_all_its_chunks = stored_chunk_count == book_record[BOOK_CHUNK_COUNT_KEY]
             if not has_all_its_chunks:
                 continue
             fingerprints_by_title[book_title] = book_record[FINGERPRINT_KEY]
         return fingerprints_by_title
+
+    def stored_titles(self) -> set[str]:
+        """The title of every book with at least one chunk stored, complete or not: a run
+        interrupted mid-book leaves a title here that `indexed_books` leaves out."""
+        return set(self._chunk_counts_by_title())
+
+    def _chunk_counts_by_title(self) -> dict[str, int]:
+        """Each stored book's title -> the number of its chunks in the collection."""
+        facet = self._client.facet(
+            self._collection_name, BOOK_TITLE_KEY, limit=MAX_BOOKS, exact=True
+        )
+        # An exact facet still lists a removed book's title, with a count of 0.
+        return {str(hit.value): hit.count for hit in facet.hits if hit.count > 0}
 
     def _book_record(self, book_title: str) -> _BookRecord | None:
         """Fingerprint and chunk count, as stored on one of the book's points."""
@@ -399,3 +419,7 @@ class _StoredChunk(_BookRecord):
 class CollectionMismatchError(Exception):
     """The existing collection was not built by Archon for this embedding model (missing vectors,
     another vector size, distance or model name), so it cannot be searched."""
+
+
+class LibraryUnreachableError(Exception):
+    """The Qdrant server holding the library did not answer, e.g. because it is not running."""

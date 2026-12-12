@@ -12,6 +12,7 @@ from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 
 from archon.library.book_structure import read_book_structure
+from archon.library.books import UnreadableBookError
 from archon.library.chunks import build_chunk
 
 if TYPE_CHECKING:
@@ -21,6 +22,11 @@ if TYPE_CHECKING:
     from archon.library.books import BookFile
     from archon.library.chunks import Chunk
     from archon.library.locations import BookStructure
+
+# Docling raises ConversionError for a file it cannot open, and RuntimeError when a pipeline
+# stage (layout, assembly, reading order) fails on the book. A RuntimeError from the machine,
+# such as running out of GPU memory, lands here too; the report then shows that reason.
+DOCLING_CONVERSION_FAILURES = (ConversionError, RuntimeError)
 
 
 class BookChunker:
@@ -54,14 +60,25 @@ class BookChunker:
     def _converted_document(self, book: BookFile) -> DoclingDocument:
         try:
             result = self._converter.convert(book.path)
-        except ConversionError as error:
-            message = f"{book.path.name}: Docling could not read this PDF"
+        except DOCLING_CONVERSION_FAILURES as error:
+            message = _failed_conversion_message(book, error)
             raise UnreadableBookError(message) from error
         was_read_only_in_part = result.status == ConversionStatus.PARTIAL_SUCCESS
         if was_read_only_in_part:
             message = _partial_conversion_message(book, result)
             raise UnreadableBookError(message)
         return result.document
+
+
+def _failed_conversion_message(book: BookFile, error: Exception) -> str:
+    """The unreadable-book message, carrying Docling's reason: the error's message, or its type
+    when it has none. For a failed pipeline stage the reason is the RuntimeError's cause, since
+    the RuntimeError names only the pipeline."""
+    cause = error if error.__cause__ is None else error.__cause__
+    reason = str(cause)
+    if not reason:
+        reason = type(cause).__name__
+    return f"{book.path.name}: Docling could not read this PDF: {reason}"
 
 
 def _partial_conversion_message(book: BookFile, result: ConversionResult) -> str:
@@ -102,7 +119,3 @@ def _page_positions_of(passage: DocChunk) -> list[int]:
 
 class BookWithoutTextError(ValueError):
     """A book gave no chunks, e.g. a scanned book: it never ingests as an empty book."""
-
-
-class UnreadableBookError(ValueError):
-    """Docling failed to read a book, or read only part of it, which would leave pages out."""
