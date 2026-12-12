@@ -84,11 +84,17 @@ checked 2026-12-11) balanced against fit.
 1. Read every PDF in `data/books/`.
 2. Skip any book whose content fingerprint (SHA-256 of the file) is already
    indexed; re-index a changed book by replacing its chunks.
+   Remove every stored book whose file is gone from the folder, and any book
+   left incomplete by an interrupted run whose file is gone.
 3. Docling parses the book into a structured document.
 4. HybridChunker splits it along the book's own structure; each chunk keeps
    `book_title, chapter, section, page_start, page_end` and its heading path.
 5. Each chunk is embedded with bge-m3 (dense) and stored in Qdrant with a BM25
    sparse vector of the same contextualized text, plus the metadata payload.
+
+The run ends with a per-book report (added, replaced, skipped, removed, and
+each book not added with its reason) and an exit status that says whether
+every book was accepted. A book that cannot be read is reported, not fatal.
 
 ### Answering a question (LangGraph)
 

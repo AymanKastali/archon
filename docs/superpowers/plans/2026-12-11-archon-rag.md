@@ -45,14 +45,14 @@ src/archon/
   settings.py              Settings + get_settings()
   # Layer 3
   library/
-    books.py               BookFile, find_books(), fingerprint
+    books.py               BookFile, find_books(), fingerprint, UnreadableBookError
     locations.py           OutlineEntry, BookStructure, Location, Bookmark, build_outline(), locate()
     book_structure.py      read_book_structure() (pypdfium2 wrapper)
     chunks.py              Chunk, build_chunk()
-    chunking.py            BookChunker, BookWithoutTextError, UnreadableBookError (Docling wrapper)
+    chunking.py            BookChunker, BookWithoutTextError (Docling wrapper)
     embedder.py            TextEmbedder (sentence-transformers wrapper, bge-m3)
-    store.py               Candidate, LibraryStore (qdrant-client wrapper)
-    ingestion.py           IngestionReport, ingest_library()
+    store.py               Candidate, LibraryStore, LibraryUnreachableError (qdrant-client wrapper)
+    ingestion.py           IngestedBook, RejectedBook, IngestionReport, ingest_library()
   # Layer 2
   answering/
     answer.py              GENERAL_KNOWLEDGE_HEADING, ChatTurn, Reference, Coverage, Answer
@@ -251,14 +251,13 @@ Done by `docs/superpowers/plans/2026-12-12-archon-reranker.md` (spec: `docs/supe
 
 ### Task 8: Ingestion command
 
-**Files:** Create `src/archon/library/ingestion.py`, `src/archon/ingest.py`, `tests/library/test_ingestion.py`, `tests/test_ingest.py`. Modify `pyproject.toml`: `[project.scripts] archon-ingest = "archon.ingest:main"`.
+Done by `docs/superpowers/plans/2026-12-12-archon-ingestion.md` (spec: `docs/superpowers/specs/2026-12-12-archon-ingestion-design.md`).
 
 **Interfaces:**
-- Consumes: `find_books`, `BookChunker`, `BookWithoutTextError`, `UnreadableBookError`, `TextEmbedder`, `LibraryStore`.
-- Produces: `@dataclass class IngestionReport: added: list[str]; replaced: list[str]; skipped: list[str]; removed: list[str]; empty: list[str]`; `ingest_library(books: Sequence[BookFile], store: LibraryStore, embedder: TextEmbedder, chunk: Callable[[BookFile], list[Chunk]]) -> IngestionReport` in `library/ingestion.py`; `main() -> None` in the entry point `ingest.py` (layer 1): `get_settings()`, `find_books(settings.books_dir)`, `TextEmbedder(settings.embedding_model, settings.model_device)`, `LibraryStore.connect(settings.qdrant_url, settings.collection_name, embedder.dimension, settings.embedding_model)`, `ensure_collection()`, `ingest_library(..., chunk=BookChunker(settings.embedding_model, settings.chunk_max_tokens, settings.model_device).chunk_book)` (one `BookChunker` per run, so Docling's models load once), then prints the report. Before embedding each book, ingestion prints one progress line, e.g. `Embedding <title> (<n> chunks)…` (the embedder itself prints nothing).
-- Rules: unchanged fingerprint → skipped; new title → added; changed fingerprint → replaced; indexed title not on disk → `remove_book` and reported removed; `BookWithoutTextError` (e.g. scanned PDF) → reported empty, nothing stored; `UnreadableBookError` → reported with its message, nothing stored (whether the run then continues is decided in Task 8).
-
-- [ ] **Steps:** failing tests with the `fake_embedder` fixture, an in-memory fake store and a fake `chunk` callable: `test_new_book_is_added`, `test_unchanged_book_is_skipped_without_chunking`, `test_changed_book_is_replaced`, `test_deleted_book_is_removed` (Review Focus 5), `test_book_without_text_is_reported_empty`, and in `tests/test_ingest.py` `test_main_prints_report` (parts monkeypatched); FAIL → implement → gate PASS → manual check: put one real book in `data/books/`, run `uv run archon-ingest` twice, second run reports it skipped → commit `feat(library): idempotent ingestion command`.
+- Produces (`library/ingestion.py`): frozen `IngestionReport(books_found, added, replaced, skipped, removed, without_text, unreadable, library_book_count)`, with `added`/`replaced` as `IngestedBook(title, chunk_count)`, `without_text`/`unreadable` as `RejectedBook(title, reason, previous_version_kept)` and a `rejected_count` property; `ingest_library(books, store, embedder, chunk_book, report_progress: Callable[[str], None]) -> IngestionReport`. `library/` prints nothing: progress lines (`Removing <title>…`, `Reading <title>…`, `Embedding <title> (<n> chunks)…`) go through `report_progress`.
+- Rules: removals first, and automatic: every stored title (complete or left incomplete by an interrupted run) with no file in the folder is removed (owner's decision). Then each book: complete with the same fingerprint → skipped; otherwise chunked, embedded and stored, *replaced* if its title was stored before, else *added*. A bad book never stops the run (owner's decision): only `BookWithoutTextError` and `UnreadableBookError` are caught per book; a complete earlier version stays searchable, an incomplete one is removed. Any other error stops the run.
+- `ingest.py` (layer 1): `main()` and `format_report(report, books_dir) -> str`, a report listing titles under each heading (owner's decision). Exit status 0 when every book was accepted, 1 when the run did not start or crashed, 2 when some book was not added. Startup errors (`find_books`'s, `LibraryUnreachableError`, `CollectionMismatchError`) print one line `archon-ingest: <message>` on stderr. `make ingest` runs it.
+- Wrappers gained: `UnreadableBookError` moved to `books.py`, and `read_book_structure` raises it for a PDF that PDFium cannot open; `LibraryStore.stored_titles()` (every title with chunks stored, complete or not) and `LibraryUnreachableError` (raised by `ensure_collection`).
 
 ---
 
