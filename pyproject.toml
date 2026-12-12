@@ -80,7 +80,7 @@ error-on-warning = true
 [tool.pytest]
 testpaths = ["tests"]
 addopts = ["--cov=archon", "--cov-report=term-missing", "--cov-fail-under=80"]
-markers = ["integration: needs running services (Qdrant, Ollama); skipped when they are down"]
+markers = ["integration: needs running services (Qdrant, Ollama) or downloaded models; not run by make test"]
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["ignore::DeprecationWarning:deepeval.*"]
 
@@ -112,13 +112,19 @@ exhaustive = true
 
 # Inside library/: each line may import only from the lines below it.
 [[tool.importlinter.contracts]]
-name = "library: ingestion, store, chunking | embedder, book structure, locations, books"
+name = "library: ingestion, store, chunking | embedder, book structure | chunks, locations, books"
 type = "layers"
 containers = ["archon.library"]
-layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure)", "(locations)", "(books)"]
+layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)"]
 
 [[tool.importlinter.contracts]]
 name = "Only book_structure imports pypdfium2"
 type = "protected"
 protected_modules = ["pypdfium2", "pypdfium2_raw"]
 allowed_importers = ["archon.library.book_structure"]
+
+[[tool.importlinter.contracts]]
+name = "Only chunking imports Docling"
+type = "protected"
+protected_modules = ["docling", "docling_core"]
+allowed_importers = ["archon.library.chunking"]
