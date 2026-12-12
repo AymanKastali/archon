@@ -227,6 +227,10 @@ never by loosening the contract.
   (model name, device, URL), never `Settings`. Inside `answering/`, the
   `Settings` object arrives in `AnsweringServices`, and the graph reads its
   tuning values (candidate count, search mode, rerank on/off) from there.
+- **Every entry point calls `configure_logging(settings.log_level,
+  settings.log_format)` first,** right after `get_settings()`. Library and
+  answering modules log events; unconfigured, structlog would print every
+  one, debug included, on standard output.
 - **`build_answering_services(settings)`** in `answering/services.py` is the
   one place that builds the store, embedder, reranker and chat model into an
   `AnsweringServices`. The API and the evaluation call it; tests build

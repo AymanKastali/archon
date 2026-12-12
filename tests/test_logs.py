@@ -161,3 +161,30 @@ def test_stopwatch_gives_elapsed_seconds_to_one_decimal(monkeypatch: pytest.Monk
     stopwatch = Stopwatch()
     monkeypatch.setattr(time, "perf_counter", lambda: 12.0)
     assert stopwatch.elapsed_seconds() == 2.3
+
+
+def test_console_traceback_has_no_colors_when_stderr_is_not_a_terminal(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("info", "console")
+    log_crashed_while_handling_an_error()
+    assert "\x1b[" not in capsys.readouterr().err
+
+
+def test_python_warning_is_one_line_in_console_format(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging("info", "console")
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.warn("old API", DeprecationWarning, stacklevel=1)
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert "old API" in lines[0]
+
+
+def test_python_warning_keeps_every_line_of_its_message(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging("info", "json")
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.warn("first line\nsecond line", UserWarning, stacklevel=1)
+    [event] = json_events(capsys.readouterr().err)
+    assert event["event"].endswith("first line\nsecond line")

@@ -10,7 +10,7 @@ from structlog.dev import ConsoleRenderer, RichTracebackFormatter
 from structlog.stdlib import ProcessorFormatter
 
 if TYPE_CHECKING:
-    from structlog.typing import Processor
+    from structlog.typing import EventDict, Processor
 
     from archon.settings import LogFormat, LogLevel
 
@@ -21,6 +21,9 @@ OUTSIDE_LIBRARY_LEVEL = logging.WARNING
 # These attach their own standard-error handler when imported, and transformers also stops its
 # records from propagating; left alone, they would print in their own style, or twice.
 OUTSIDE_LOGGERS_WITH_OWN_HANDLERS = ("transformers", "huggingface_hub")
+PYTHON_WARNINGS_LOGGER_NAME = "py.warnings"  # where logging.captureWarnings sends warnings
+SOURCE_INDENT = "  "  # how warnings.formatwarning sets off the source line under a warning
+TERMINAL_COLOR_SYSTEM = "truecolor"  # Rich's colors for a traceback on a terminal
 JSON_FORMAT: LogFormat = "json"  # the other format, console, is the default
 CONSOLE_TIME_FORMAT = "%H:%M:%S"
 SECONDS_DECIMALS = 1  # of a timed event's `seconds` field
@@ -78,12 +81,30 @@ def _standard_error_handler(
     shared_processors: list[Processor], log_format: LogFormat
 ) -> logging.Handler:
     formatter = ProcessorFormatter(
-        foreign_pre_chain=shared_processors,  # completes records from the standard library
+        # Completes records from the standard library, and drops a Python warning's source line
+        # (in both formats: it is the code that warned, not the warning).
+        foreign_pre_chain=[*shared_processors, _drop_source_line_of_python_warning],
         processors=[ProcessorFormatter.remove_processors_meta, *_renderers(log_format)],
     )
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(formatter)
     return handler
+
+
+def _drop_source_line_of_python_warning(
+    _logger: object, _method_name: str, event_dict: EventDict
+) -> EventDict:
+    """A captured warning's text is its file, line number, category and message, then the
+    indented source line that raised it; the source line goes, so a one-line message stays one
+    event line."""
+    is_python_warning = event_dict.get("logger") == PYTHON_WARNINGS_LOGGER_NAME
+    if not is_python_warning:
+        return event_dict
+    warning_lines = str(event_dict["event"]).splitlines()
+    ends_with_source_line = len(warning_lines) > 1 and warning_lines[-1].startswith(SOURCE_INDENT)
+    if ends_with_source_line:
+        event_dict["event"] = "\n".join(warning_lines[:-1])
+    return event_dict
 
 
 def _renderers(log_format: LogFormat) -> list[Processor]:
@@ -93,8 +114,10 @@ def _renderers(log_format: LogFormat) -> list[Processor]:
     if log_format == JSON_FORMAT:
         json_renderer = structlog.processors.JSONRenderer(ensure_ascii=False)
         return [structlog.processors.dict_tracebacks, json_renderer]
-    traceback_formatter = RichTracebackFormatter(show_locals=False)
     is_terminal = sys.stderr.isatty()
+    # None turns Rich's colors off; it would otherwise write color codes into a redirected file.
+    color_system = TERMINAL_COLOR_SYSTEM if is_terminal else None
+    traceback_formatter = RichTracebackFormatter(color_system=color_system, show_locals=False)
     return [ConsoleRenderer(colors=is_terminal, exception_formatter=traceback_formatter)]
 
 

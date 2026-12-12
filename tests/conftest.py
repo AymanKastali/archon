@@ -39,7 +39,9 @@ def isolated_settings_environment(
 @pytest.fixture(autouse=True)
 def default_logging() -> Iterator[None]:
     """Undo what `configure_logging` (or a test) did to structlog and the standard library's
-    loggers, so every test starts from the defaults."""
+    loggers, so every test starts from the defaults. `configure_logging` replaces the root
+    handlers, pytest's own included, so a test that calls it reads output with `capsys`, not
+    `caplog`."""
     yield
     structlog.reset_defaults()
     root_logger = logging.getLogger()
