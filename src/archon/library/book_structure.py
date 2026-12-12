@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import pypdfium2
 import pypdfium2_raw
 
+from archon.library.books import UnreadableBookError
 from archon.library.locations import Bookmark, BookStructure, build_outline
 
 if TYPE_CHECKING:
@@ -17,11 +18,19 @@ NO_PAGE_INDEX = -1  # what PDFium returns for a destination without a page
 
 def read_book_structure(pdf_path: Path) -> BookStructure:
     """The book's chapters and sections, and the number printed on each of its pages."""
-    with pypdfium2.PdfDocument(pdf_path) as document:
+    with _open_pdf(pdf_path) as document:
         bookmarks = _bookmarks(document)
         outline = build_outline(bookmarks)
         printed_page_numbers = _printed_page_numbers(document)
         return BookStructure(outline, printed_page_numbers)
+
+
+def _open_pdf(pdf_path: Path) -> PdfDocument:
+    try:
+        return pypdfium2.PdfDocument(pdf_path)
+    except pypdfium2.PdfiumError as error:
+        message = f"{pdf_path.name}: PDFium could not open this PDF ({error})"
+        raise UnreadableBookError(message) from error
 
 
 def _bookmarks(document: PdfDocument) -> list[Bookmark]:

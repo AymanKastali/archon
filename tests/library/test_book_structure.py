@@ -2,14 +2,14 @@ import ctypes
 from typing import TYPE_CHECKING
 
 import pypdfium2_raw
+import pytest
 
 from archon.library.book_structure import read_book_structure
+from archon.library.books import UnreadableBookError
 from archon.library.locations import OutlineEntry
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
     from tests.conftest import PdfMaker
 
@@ -108,3 +108,10 @@ def test_destination_without_a_page_is_dropped(
         pypdfium2_raw, "FPDFDest_GetDestPageIndex", lambda _document, _destination: no_page_index
     )
     assert read_book_structure(pdf).outline == ()
+
+
+def test_pdf_pdfium_cannot_open_is_unreadable(tmp_path: Path) -> None:
+    damaged = tmp_path / "damaged.pdf"
+    damaged.write_bytes(b"%PDF-1.4 not really a pdf")
+    with pytest.raises(UnreadableBookError, match=r"damaged\.pdf"):
+        read_book_structure(damaged)

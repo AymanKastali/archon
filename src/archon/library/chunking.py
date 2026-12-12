@@ -12,6 +12,7 @@ from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 
 from archon.library.book_structure import read_book_structure
+from archon.library.books import UnreadableBookError
 from archon.library.chunks import build_chunk
 
 if TYPE_CHECKING:
@@ -102,7 +103,3 @@ def _page_positions_of(passage: DocChunk) -> list[int]:
 
 class BookWithoutTextError(ValueError):
     """A book gave no chunks, e.g. a scanned book: it never ingests as an empty book."""
-
-
-class UnreadableBookError(ValueError):
-    """Docling failed to read a book, or read only part of it, which would leave pages out."""

@@ -16,11 +16,10 @@ from docling_core.types.doc import (
 )
 
 from archon.library import chunking
-from archon.library.books import BookFile
+from archon.library.books import BookFile, UnreadableBookError
 from archon.library.chunking import (
     BookChunker,
     BookWithoutTextError,
-    UnreadableBookError,
     chunks_from_document,
 )
 from archon.library.locations import BookStructure
@@ -214,6 +213,16 @@ def test_partial_conversion_without_details_still_names_the_book(
     fake_docling.status = ConversionStatus.PARTIAL_SUCCESS
     with pytest.raises(UnreadableBookError, match=r"partial\.pdf"):
         BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Partial", pdf))
+
+
+def test_pdf_whose_structure_cannot_be_read_raises_unreadable_book(
+    tmp_path: Path, fake_docling: FakeDocling
+) -> None:
+    damaged = tmp_path / "broken.pdf"
+    damaged.write_bytes(b"%PDF-1.4 not really a pdf")
+    fake_docling.documents["broken.pdf"] = docling_document([("text", "alpha", 1)])
+    with pytest.raises(UnreadableBookError, match=r"broken\.pdf"):
+        BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Broken", damaged))
 
 
 def test_converter_runs_on_given_device_without_ocr(fake_docling: FakeDocling) -> None:
