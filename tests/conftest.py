@@ -1,3 +1,5 @@
+import hashlib
+import math
 import os
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
@@ -65,3 +67,28 @@ def make_pdf() -> PdfMaker:
         return path
 
     return write
+
+
+class FakeEmbedder:
+    """Stands in for `TextEmbedder` so tests never load bge-m3: each text gets a fixed, normalized
+    vector derived from its SHA-256 (never `hash()`, which changes between processes), and a
+    question gets the same vector as a chunk with the same text."""
+
+    dimension = 8
+
+    def embed_chunks(self, contextualized_texts: Sequence[str]) -> list[list[float]]:
+        return [self._vector_for(text) for text in contextualized_texts]
+
+    def embed_question(self, question: str) -> list[float]:
+        return self._vector_for(question)
+
+    def _vector_for(self, text: str) -> list[float]:
+        digest = hashlib.sha256(text.encode()).digest()
+        centered = [byte - 127.5 for byte in digest[: self.dimension]]
+        length = math.hypot(*centered)
+        return [component / length for component in centered]
+
+
+@pytest.fixture
+def fake_embedder() -> FakeEmbedder:
+    return FakeEmbedder()

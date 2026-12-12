@@ -11,6 +11,8 @@ from archon.library.embedder import TextEmbedder
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from tests.conftest import FakeEmbedder
+
 
 @dataclass
 class StubModel:
@@ -141,3 +143,20 @@ def test_batched_vectors_match_one_at_a_time(bge_m3: TextEmbedder) -> None:
     for text, vector in zip(texts, batched, strict=True):
         [alone] = bge_m3.embed_chunks([text])
         assert vector == pytest.approx(alone, abs=1e-4)
+
+
+def test_fake_embedder_is_deterministic(fake_embedder: FakeEmbedder) -> None:
+    assert fake_embedder.embed_chunks(["Raft"]) == fake_embedder.embed_chunks(["Raft"])
+    assert fake_embedder.embed_chunks(["Raft"]) != fake_embedder.embed_chunks(["Paxos"])
+
+
+def test_fake_embedder_vectors_are_normalized_to_its_dimension(
+    fake_embedder: FakeEmbedder,
+) -> None:
+    [vector] = fake_embedder.embed_chunks(["Raft"])
+    assert len(vector) == fake_embedder.dimension == 8
+    assert math.hypot(*vector) == pytest.approx(1.0)
+
+
+def test_fake_embedder_embeds_chunk_and_question_alike(fake_embedder: FakeEmbedder) -> None:
+    assert fake_embedder.embed_question("Raft") == fake_embedder.embed_chunks(["Raft"])[0]
