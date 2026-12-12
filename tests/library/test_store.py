@@ -81,7 +81,9 @@ def test_connect_sends_documents_to_the_server(monkeypatch: pytest.MonkeyPatch) 
     client_class = MagicMock()
     monkeypatch.setattr(store_module, "QdrantClient", client_class)
     LibraryStore.connect("http://qdrant:6333", "library", 8, EMBEDDING_MODEL)
-    client_class.assert_called_once_with(url="http://qdrant:6333", cloud_inference=True)
+    client_class.assert_called_once_with(
+        url="http://qdrant:6333", cloud_inference=True, check_compatibility=False
+    )
 
 
 def existing_collection(

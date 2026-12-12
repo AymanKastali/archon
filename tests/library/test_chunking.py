@@ -205,6 +205,15 @@ def test_pipeline_failure_raises_unreadable_book_with_its_cause(
         BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Tangled", pdf))
 
 
+def test_conversion_failure_without_a_message_names_the_error(
+    tmp_path: Path, make_pdf: PdfMaker, fake_docling: FakeDocling
+) -> None:
+    pdf = make_pdf(tmp_path / "silent.pdf", ["a"])
+    fake_docling.failure = ConversionError()
+    with pytest.raises(UnreadableBookError, match=r"silent\.pdf.*: ConversionError$"):
+        BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Silent", pdf))
+
+
 def test_partial_conversion_raises_unreadable_book(
     tmp_path: Path, make_pdf: PdfMaker, fake_docling: FakeDocling
 ) -> None:

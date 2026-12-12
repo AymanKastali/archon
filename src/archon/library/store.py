@@ -62,7 +62,9 @@ class LibraryStore:
     ) -> LibraryStore:
         """A store on the Qdrant server at `url`; nothing is sent until the first call."""
         # "cloud" inference means server-side: the server, not this process, computes BM25.
-        client = QdrantClient(url=url, cloud_inference=True)
+        # The version check is off: run in the background, it would print its own warning
+        # beside the store's one-line error when the server is down.
+        client = QdrantClient(url=url, cloud_inference=True, check_compatibility=False)
         return cls(client, collection_name, dimension, embedding_model)
 
     @property

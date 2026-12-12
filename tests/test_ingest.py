@@ -1,3 +1,4 @@
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
@@ -87,6 +88,25 @@ def test_format_report_says_all_accepted_when_nothing_failed() -> None:
     assert format_report(report, BOOKS_DIR).splitlines()[-1] == "All books accepted."
 
 
+def test_format_report_uses_the_singular_for_one_book() -> None:
+    report = replace(
+        EMPTY_REPORT, books_found=1, added=(IngestedBook("DDIA", 2),), library_book_count=1
+    )
+    lines = format_report(report, BOOKS_DIR).splitlines()
+    assert lines[0] == f"Ingestion report — 1 book found in {BOOKS_DIR}"
+    assert "Library now holds 1 book." in lines
+
+
+def test_format_report_of_an_empty_run_has_one_blank_line_between_parts() -> None:
+    text = format_report(EMPTY_REPORT, BOOKS_DIR)
+    assert text == (
+        f"Ingestion report — 0 books found in {BOOKS_DIR}\n"
+        "\n"
+        "Library now holds 0 books.\n"
+        "All books accepted.\n"
+    )
+
+
 def test_format_report_uses_the_singular_for_one_problem() -> None:
     report = replace(
         EMPTY_REPORT,
@@ -105,12 +125,14 @@ class Parts:
     report: IngestionReport = field(default=EMPTY_REPORT)
     collection_error: Exception | None = None
     embedder_built: bool = False
+    interrupted: bool = False
 
 
 @pytest.fixture
 def parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Parts:
     books_dir = tmp_path / "books"
     books_dir.mkdir()
+    monkeypatch.setattr(sys, "argv", [ingest.COMMAND_NAME])
     monkeypatch.setenv("ARCHON_BOOKS_DIR", str(books_dir))
     recorded = Parts()
 
@@ -144,6 +166,8 @@ def parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Parts:
         report_progress: Callable[[str], None],
     ) -> IngestionReport:
         report_progress("Reading DDIA…")
+        if recorded.interrupted:
+            raise KeyboardInterrupt
         return recorded.report
 
     monkeypatch.setattr(ingest, "TextEmbedder", StubEmbedder)
@@ -164,7 +188,7 @@ def test_main_prints_progress_and_report(parts: Parts, capsys: pytest.CaptureFix
     assert exit_status_of_main() == 0
     output = capsys.readouterr().out
     assert output.startswith("Reading DDIA…\n")
-    assert "Ingestion report — 1 books found in" in output
+    assert "Ingestion report — 1 book found in" in output
     assert output.rstrip().endswith("All books accepted.")
 
 
@@ -222,3 +246,32 @@ def test_main_exits_1_when_the_collection_does_not_match(
     parts.collection_error = CollectionMismatchError("Collection 'library' records no model")
     assert exit_status_of_main() == 1
     assert_one_line_startup_error(capsys)
+
+
+def test_main_exits_1_with_one_line_when_interrupted(
+    parts: Parts, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parts.interrupted = True
+    assert exit_status_of_main() == 1
+    error_output = capsys.readouterr().err
+    assert error_output == (
+        "archon-ingest: interrupted; run it again to finish, a book left unfinished is read again\n"
+    )
+
+
+def test_main_help_describes_the_command_without_ingesting(
+    parts: Parts, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["archon-ingest", "--help"])
+    assert exit_status_of_main() == 0
+    assert capsys.readouterr().out.startswith("usage: archon-ingest")
+    assert parts.embedder_built is False
+
+
+def test_main_exits_1_on_an_unknown_argument_without_ingesting(
+    parts: Parts, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["archon-ingest", "--books", "elsewhere"])
+    assert exit_status_of_main() == 1
+    assert_one_line_startup_error(capsys)
+    assert parts.embedder_built is False

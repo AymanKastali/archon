@@ -115,8 +115,9 @@ lists every book under what happened to it:
 | Not added: the PDF could not be read | the reason is shown; an earlier version, if any, stays searchable |
 
 Exit status: `0` every book was accepted, `2` the run finished but some book
-was not added, `1` the run could not start (missing folder, Qdrant down) or
-crashed.
+was not added, `1` the run did not finish: it could not start (missing folder,
+Qdrant down), crashed, or was stopped with Ctrl+C. Run it again to finish; a
+book left half-stored is read again.
 
 Parsing and embedding run on the CPU by default, because the chat model fills
 the GPU. While Ollama is idle, ingesting on the GPU is faster:

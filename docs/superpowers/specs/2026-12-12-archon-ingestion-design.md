@@ -217,6 +217,14 @@ a removal of the old title plus an addition under the new one.
   traceback: catching everything would hide real faults behind a "damaged
   book" line. Books already stored by then stay stored; the next run skips
   them.
+- **A Docling pipeline failure is an unreadable book.** Docling re-raises a
+  stage that fails on a book (layout, assembly, reading order) as a
+  `RuntimeError` naming only the pipeline; the chunker turns it, like
+  `ConversionError`, into `UnreadableBookError` carrying the cause's
+  message, so one such book cannot block every later one on every rerun.
+  The try wraps only Docling's `convert` call, so no Archon bug is hidden;
+  a machine fault inside it (the GPU running out of memory) is reported per
+  book too, with its reason, and earlier versions stay searchable.
 - **A PDF pdfium cannot open must count as unreadable.** Today
   `read_book_structure` lets pypdfium2's own error escape, and
   `chunk_book` calls it after Docling, so a file Docling reads but pdfium
@@ -243,7 +251,11 @@ a removal of the old title plus an addition under the new one.
   finish (it could not start, or it crashed); 2 when the run finished but at
   least one book was not added. A crash exits with 1 through Python's own
   uncaught-exception handling, so a script can always tell "some books were
-  rejected" (2) from "the run broke" (1).
+  rejected" (2) from "the run broke" (1). Ctrl+C also exits 1, with one line
+  saying a rerun finishes the job (an unfinished book is read again).
+- **Arguments:** the command takes none. `--help` describes it without
+  touching the library; any other argument is one line on standard error,
+  exit 1, before any book is touched.
 - **A file `find_books` cannot read** (a broken symlink, no read permission)
   is a "could not start" problem: the `OSError` from `find_books` is caught
   there, printed as one line, exit 1. The try block wraps only that call, so

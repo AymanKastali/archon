@@ -71,9 +71,13 @@ class BookChunker:
 
 
 def _failed_conversion_message(book: BookFile, error: Exception) -> str:
-    """The unreadable-book message, carrying Docling's reason; for a failed pipeline stage that
-    reason is the RuntimeError's cause, since the RuntimeError names only the pipeline."""
-    reason = error if error.__cause__ is None else error.__cause__
+    """The unreadable-book message, carrying Docling's reason: the error's message, or its type
+    when it has none. For a failed pipeline stage the reason is the RuntimeError's cause, since
+    the RuntimeError names only the pipeline."""
+    cause = error if error.__cause__ is None else error.__cause__
+    reason = str(cause)
+    if not reason:
+        reason = type(cause).__name__
     return f"{book.path.name}: Docling could not read this PDF: {reason}"
 
 

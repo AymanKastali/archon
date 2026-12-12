@@ -1,5 +1,6 @@
 """The `archon-ingest` command: index the books folder into the library and report every book."""
 
+import argparse
 import sys
 from typing import TYPE_CHECKING, NoReturn
 
@@ -28,6 +29,11 @@ STORED_MARK = "✓"
 SKIPPED_MARK = "·"
 REMOVED_MARK = "\N{MINUS SIGN}"
 NOT_ADDED_MARK = "✗"
+HELP_DESCRIPTION = (
+    "Bring the library in line with the books folder: add new books, replace changed ones, "
+    "remove those whose file is gone, then report what happened to every book."
+)
+INTERRUPTED_MESSAGE = "interrupted; run it again to finish, a book left unfinished is read again"
 OCR_ADVICE = "run OCR on it, then ingest again"
 PREVIOUS_VERSION_NOTE = "The previous version is still searchable."
 INDENT = "  "
@@ -35,6 +41,31 @@ INDENT = "  "
 
 def main() -> None:
     """Bring the library in line with the books folder, printing progress and then the report."""
+    _accept_no_arguments()
+    try:
+        exit_status = _ingest_and_report()
+    except KeyboardInterrupt:
+        _stop_unfinished(INTERRUPTED_MESSAGE)
+    sys.exit(exit_status)
+
+
+def _accept_no_arguments() -> None:
+    """The command takes no arguments; `--help` describes it, and anything else stops it before
+    any book is touched."""
+    parser = argparse.ArgumentParser(prog=COMMAND_NAME, description=HELP_DESCRIPTION)
+    _, unknown_arguments = parser.parse_known_args()
+    if unknown_arguments:
+        _stop_unfinished(f"unrecognized arguments: {' '.join(unknown_arguments)}")
+
+
+def _stop_unfinished(message: str) -> NoReturn:
+    """One line on standard error, no traceback: the message already says what to do."""
+    sys.stderr.write(f"{COMMAND_NAME}: {message}\n")
+    sys.exit(RUN_NOT_FINISHED)
+
+
+def _ingest_and_report() -> int:
+    """Run the ingestion, print its report, and return the exit status it earns."""
     settings = get_settings()
     books = _books_in_folder(settings.books_dir)  # before any model loads, so mistakes fail fast
     embedder = TextEmbedder(settings.embedding_model, settings.model_device)
@@ -47,21 +78,15 @@ def main() -> None:
     sys.stdout.write(report_text)
     some_books_not_added = report.rejected_count > 0
     if some_books_not_added:
-        sys.exit(SOME_BOOKS_NOT_ADDED)
-    sys.exit(EVERY_BOOK_ACCEPTED)
+        return SOME_BOOKS_NOT_ADDED
+    return EVERY_BOOK_ACCEPTED
 
 
 def _books_in_folder(books_dir: Path) -> list[BookFile]:
     try:
         return find_books(books_dir)
     except (OSError, DuplicateBookTitleError, EmptyBookTitleError) as error:
-        _stop_before_starting(error)
-
-
-def _stop_before_starting(error: Exception) -> NoReturn:
-    """One line on standard error, no traceback: the message already says what to fix."""
-    sys.stderr.write(f"{COMMAND_NAME}: {error}\n")
-    sys.exit(RUN_NOT_FINISHED)
+        _stop_unfinished(str(error))
 
 
 def _store_with_ready_collection(settings: Settings, dimension: int) -> LibraryStore:
@@ -72,7 +97,7 @@ def _store_with_ready_collection(settings: Settings, dimension: int) -> LibraryS
     try:
         store.ensure_collection()
     except (LibraryUnreachableError, CollectionMismatchError) as error:
-        _stop_before_starting(error)
+        _stop_unfinished(str(error))
     return store
 
 
@@ -94,13 +119,16 @@ def format_report(report: IngestionReport, books_dir: Path) -> str:
         _rejected_section("Not added: no text layer", report.without_text, _ocr_advice),
         _rejected_section("Not added: the PDF could not be read", report.unreadable, _reason),
     ]
-    heading_line = f"Ingestion report — {report.books_found} books found in {books_dir}"
+    heading_line = f"Ingestion report — {_books_phrase(report.books_found)} found in {books_dir}"
     book_lines = [line for section in sections for line in section]
     closing_lines = [
-        f"Library now holds {report.library_book_count} books.",
+        f"Library now holds {_books_phrase(report.library_book_count)}.",
         _outcome_line(report.rejected_count),
     ]
-    report_lines = [heading_line, "", *book_lines, "", *closing_lines]
+    report_lines = [heading_line, ""]
+    if book_lines:
+        report_lines += [*book_lines, ""]
+    report_lines += closing_lines
     return "\n".join(report_lines) + "\n"
 
 
@@ -152,6 +180,12 @@ def _section(heading: str, book_count: int, book_lines: list[str]) -> list[str]:
     if book_count == 0:
         return []
     return [f"{heading} ({book_count})", *book_lines]
+
+
+def _books_phrase(count: int) -> str:
+    if count == 1:
+        return "1 book"
+    return f"{count} books"
 
 
 def _outcome_line(rejected_count: int) -> str:
