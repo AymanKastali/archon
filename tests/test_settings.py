@@ -16,7 +16,7 @@ DEFAULTS = [
     ("reranker_model", "BAAI/bge-reranker-v2-m3"),
     ("model_device", "cpu"),
     ("chunk_max_tokens", 800),
-    ("candidate_count", 50),
+    ("candidate_count", 20),
     ("source_count", 6),
     ("history_turns", 4),
     ("search_mode", "hybrid"),
