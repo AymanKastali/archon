@@ -183,7 +183,7 @@ Inside each package imports point down too:
 - `answering/`: `graph.py` → `prompts.py` | `assembly.py` | `services.py` →
   `reranker.py` | `chat_model.py` | `events.py` → `answer.py` | `sources.py`.
 - `library/`: `ingestion.py` → `store.py` → `chunking.py` | `embedder.py` →
-  `book_structure.py` → `locations.py` → `books.py`.
+  `book_structure.py` | `chunks.py` → `locations.py` → `books.py`.
 
 import-linter enforces all of this. A broken contract is fixed by moving code,
 never by loosening the contract.
