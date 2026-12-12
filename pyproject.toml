@@ -120,6 +120,18 @@ type = "layers"
 containers = ["archon.library"]
 layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)"]
 
+# Inside answering/: each line may import only from the lines below it.
+[[tool.importlinter.contracts]]
+name = "answering: graph, prompts | assembly | services, wrappers and events, models"
+type = "layers"
+containers = ["archon.answering"]
+layers = [
+    "(graph)",
+    "(prompts) | (assembly) | (services)",
+    "(reranker) | (chat_model) | (events)",
+    "(answer) | (sources)",
+]
+
 [[tool.importlinter.contracts]]
 name = "Only book_structure imports pypdfium2"
 type = "protected"
@@ -133,10 +145,10 @@ protected_modules = ["docling", "docling_core"]
 allowed_importers = ["archon.library.chunking"]
 
 [[tool.importlinter.contracts]]
-name = "Only the embedder imports sentence-transformers"
+name = "Only the embedder and reranker import sentence-transformers"
 type = "protected"
 protected_modules = ["sentence_transformers"]
-allowed_importers = ["archon.library.embedder"]
+allowed_importers = ["archon.library.embedder", "archon.answering.reranker"]
 
 [[tool.importlinter.contracts]]
 name = "Only the store imports qdrant-client"

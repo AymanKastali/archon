@@ -35,10 +35,10 @@ MAX_BOOKS = 1000
 
 @dataclass(frozen=True)
 class Candidate:
-    """A chunk found by search, before reranking."""
+    """A chunk found by search, scored by the last stage that ordered it."""
 
     chunk: Chunk
-    score: float  # for ordering only: an RRF score in hybrid mode, cosine in dense mode
+    score: float  # higher is better; comparable only within one search or one rerank
 
 
 class LibraryStore:
