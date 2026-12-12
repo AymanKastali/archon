@@ -1,22 +1,26 @@
 """The library store: books' chunks in Qdrant, with dense and keyword (BM25) vectors."""
 
+from dataclasses import dataclass
 from itertools import batched
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from qdrant_client import QdrantClient, models
 
+from archon.library.chunks import Chunk
+from archon.library.locations import Location
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from archon.library.chunks import Chunk
+    from archon.settings import SearchMode
 
 DENSE_VECTOR = "dense"
 KEYWORD_VECTOR = "bm25"
 # Qdrant computes this BM25 model on the server, for chunks and questions alike.
 KEYWORD_MODEL = "Qdrant/bm25"
 RENAME_COLLECTION_ADVICE = "Set ARCHON_COLLECTION_NAME to a new name and ingest the books again."
-# Payload keys the store filters or reads back on its own; the rest are only stored.
+# Payload keys the store filters on or checks books with; `_StoredChunk` lists them all.
 BOOK_TITLE_KEY = "book_title"
 FINGERPRINT_KEY = "fingerprint"
 # Each point records how many chunks its book has, so a half-written book is detectable.
@@ -24,6 +28,14 @@ BOOK_CHUNK_COUNT_KEY = "book_chunk_count"
 UPLOAD_BATCH_SIZE = 64
 # Far above the fewer-than-10 books Archon is built for; the facet default is 10.
 MAX_BOOKS = 1000
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A chunk found by search, before reranking."""
+
+    chunk: Chunk
+    score: float  # for ordering only: an RRF score in hybrid mode, cosine in dense mode
 
 
 class LibraryStore:
@@ -126,6 +138,61 @@ class LibraryStore:
         for batch in batched(points, UPLOAD_BATCH_SIZE, strict=False):
             self._client.upsert(self._collection_name, list(batch), wait=True)
 
+    def search(
+        self,
+        question: str,
+        question_vector: list[float],
+        limit: int,
+        mode: SearchMode,
+        books: Sequence[str] | None = None,
+    ) -> list[Candidate]:
+        """Up to `limit` candidates, best first, from the given books, or from all books when none
+        are given."""
+        book_filter = _book_filter(books) if books else None
+        if mode == "dense":
+            points = self._dense_search(question_vector, limit, book_filter)
+        else:
+            points = self._hybrid_search(question, question_vector, limit, book_filter)
+        return [_candidate_from_point(point) for point in points]
+
+    def _dense_search(
+        self, question_vector: list[float], limit: int, book_filter: models.Filter | None
+    ) -> list[models.ScoredPoint]:
+        response = self._client.query_points(
+            self._collection_name,
+            query=question_vector,
+            using=DENSE_VECTOR,
+            query_filter=book_filter,
+            limit=limit,
+        )
+        return response.points
+
+    def _hybrid_search(
+        self,
+        question: str,
+        question_vector: list[float],
+        limit: int,
+        book_filter: models.Filter | None,
+    ) -> list[models.ScoredPoint]:
+        # The filter goes on each side, so neither fills its quota with books left out.
+        by_meaning = models.Prefetch(
+            query=question_vector, using=DENSE_VECTOR, filter=book_filter, limit=limit
+        )
+        by_keywords = models.Prefetch(
+            query=models.Document(text=question, model=KEYWORD_MODEL),
+            using=KEYWORD_VECTOR,
+            filter=book_filter,
+            limit=limit,
+        )
+        response = self._client.query_points(
+            self._collection_name,
+            prefetch=[by_meaning, by_keywords],
+            # Reciprocal rank fusion: merges the two rankings by position, not by score.
+            query=models.FusionQuery(fusion=models.Fusion.RRF),
+            limit=limit,
+        )
+        return response.points
+
     def remove_book(self, book_title: str) -> None:
         """Delete every chunk stored under the title; a title not stored is not an error."""
         self._client.delete(
@@ -173,21 +240,59 @@ def _point(
     )
 
 
-def _payload(chunk: Chunk, fingerprint: str, book_chunk_count: int) -> dict[str, Any]:
+def _payload(chunk: Chunk, fingerprint: str, book_chunk_count: int) -> _StoredChunk:
     location = chunk.location
-    return {
-        BOOK_TITLE_KEY: location.book_title,
-        "page_start": location.page_start,
-        "page_end": location.page_end,
-        "printed_page_start": location.printed_page_start,
-        "printed_page_end": location.printed_page_end,
-        "chapter": location.chapter,
-        "section": location.section,
-        "heading_path": chunk.heading_path,
-        "text": chunk.text,
-        FINGERPRINT_KEY: fingerprint,
-        BOOK_CHUNK_COUNT_KEY: book_chunk_count,
-    }
+    return _StoredChunk(
+        book_title=location.book_title,
+        page_start=location.page_start,
+        page_end=location.page_end,
+        printed_page_start=location.printed_page_start,
+        printed_page_end=location.printed_page_end,
+        chapter=location.chapter,
+        section=location.section,
+        heading_path=chunk.heading_path,
+        text=chunk.text,
+        fingerprint=fingerprint,
+        book_chunk_count=book_chunk_count,
+    )
+
+
+def _candidate_from_point(point: models.ScoredPoint) -> Candidate:
+    if point.payload is None:
+        message = f"Point {point.id} came back from Qdrant without its payload"
+        raise ValueError(message)
+    stored = cast("_StoredChunk", point.payload)  # every point is written by `_payload`
+    return Candidate(chunk=_chunk_from_payload(stored), score=point.score)
+
+
+def _chunk_from_payload(stored: _StoredChunk) -> Chunk:
+    """The inverse of `_payload`: the chunk a stored point was made from."""
+    location = Location(
+        book_title=stored["book_title"],
+        page_start=stored["page_start"],
+        page_end=stored["page_end"],
+        printed_page_start=stored["printed_page_start"],
+        printed_page_end=stored["printed_page_end"],
+        chapter=stored["chapter"],
+        section=stored["section"],
+    )
+    return Chunk(text=stored["text"], heading_path=stored["heading_path"], location=location)
+
+
+class _StoredChunk(TypedDict):
+    """A point's payload: the chunk and its location, plus what marks its book complete."""
+
+    book_title: str
+    page_start: int
+    page_end: int
+    printed_page_start: str
+    printed_page_end: str
+    chapter: str | None
+    section: str | None
+    heading_path: str
+    text: str
+    fingerprint: str
+    book_chunk_count: int
 
 
 class CollectionMismatchError(Exception):

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 
 from archon.library import store as store_module
 from archon.library.chunks import Chunk
@@ -97,6 +97,50 @@ def test_replace_book_rejects_a_book_without_chunks() -> None:
         library_store.replace_book("Book A", "fp", [], [])
 
 
+def test_hybrid_search_builds_rrf_query_with_book_filter() -> None:
+    client = MagicMock()
+    client.query_points.return_value.points = []
+    LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "hybrid", books=["Book A"])
+    query = client.query_points.call_args.kwargs
+    book_filter = models.Filter(
+        must=[models.FieldCondition(key="book_title", match=models.MatchAny(any=["Book A"]))]
+    )
+    dense, keyword = query["prefetch"]
+    assert (dense.using, keyword.using) == ("dense", "bm25")
+    assert dense.query == [0.1] * 8
+    assert keyword.query == models.Document(text="Raft", model="Qdrant/bm25")
+    assert dense.limit == keyword.limit == 5
+    assert dense.filter == keyword.filter == book_filter
+    assert query["query"] == models.FusionQuery(fusion=models.Fusion.RRF)
+    assert query["limit"] == 5
+
+
+def test_empty_book_list_searches_all_books() -> None:
+    client = MagicMock()
+    client.query_points.return_value.points = []
+    LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "hybrid", books=[])
+    prefetches = client.query_points.call_args.kwargs["prefetch"]
+    assert [prefetch.filter for prefetch in prefetches] == [None, None]
+
+
+def test_dense_search_filters_by_book() -> None:
+    client = MagicMock()
+    client.query_points.return_value.points = []
+    LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "dense", books=["Book A"])
+    query = client.query_points.call_args.kwargs
+    assert query["using"] == "dense"
+    assert query["query_filter"] == models.Filter(
+        must=[models.FieldCondition(key="book_title", match=models.MatchAny(any=["Book A"]))]
+    )
+
+
+def test_point_without_payload_is_reported() -> None:
+    client = MagicMock()
+    client.query_points.return_value.points = [models.ScoredPoint(id=7, version=1, score=0.5)]
+    with pytest.raises(ValueError, match="7"):
+        LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "dense")
+
+
 # Integration tests: a real Qdrant, one throwaway collection per test.
 
 
@@ -149,3 +193,71 @@ def test_remove_book(store: LibraryStore, fake_embedder: FakeEmbedder) -> None:
     store.remove_book("Book A")
     store.remove_book("Not There")
     assert store.indexed_books() == {"Book B": "fp-Book B"}
+
+
+@pytest.mark.integration
+def test_search_returns_chunk_with_its_location(
+    store: LibraryStore, fake_embedder: FakeEmbedder
+) -> None:
+    location = Location(
+        book_title="Book A",
+        page_start=12,
+        page_end=14,
+        printed_page_start="xii",
+        printed_page_end="xiv",
+        chapter="Preface",
+        section=None,
+    )
+    chunk = Chunk(text="Why this book.", heading_path=location.heading_path(), location=location)
+    [vector] = fake_embedder.embed_chunks([chunk.contextualized_text])
+    store.replace_book("Book A", "fp-a", [chunk], [vector])
+    [candidate] = store.search("Why?", vector, 5, "dense")
+    assert candidate.chunk == chunk
+
+
+@pytest.mark.integration
+def test_hybrid_search_finds_exact_keyword(
+    store: LibraryStore, fake_embedder: FakeEmbedder
+) -> None:
+    index_book(
+        store,
+        fake_embedder,
+        "Book A",
+        [
+            "Raft elects a leader per term.",
+            "B-trees keep keys sorted.",
+            "Caches trade memory for speed.",
+        ],
+    )
+    question = "Raft leader election"
+    candidates = store.search(question, fake_embedder.embed_question(question), 3, "hybrid")
+    assert candidates[0].chunk.text.startswith("Raft")
+
+
+@pytest.mark.integration
+def test_book_filter_limits_results(store: LibraryStore, fake_embedder: FakeEmbedder) -> None:
+    index_book(store, fake_embedder, "Book A", ["one", "two"])
+    index_book(store, fake_embedder, "Book B", ["three", "four"])
+    question = "three"
+    candidates = store.search(
+        question, fake_embedder.embed_question(question), 10, "hybrid", books=["Book B"]
+    )
+    assert [candidate.chunk.location.book_title for candidate in candidates] == ["Book B", "Book B"]
+
+
+@pytest.mark.integration
+def test_dense_search_ranks_the_closest_chunk_first(
+    store: LibraryStore, fake_embedder: FakeEmbedder
+) -> None:
+    chunks = index_book(store, fake_embedder, "Book A", ["one", "two", "three"])
+    target = chunks[1].contextualized_text
+    candidates = store.search("two", fake_embedder.embed_question(target), 3, "dense")
+    assert candidates[0].chunk == chunks[1]
+    assert len(candidates) == 3
+
+
+@pytest.mark.integration
+def test_search_of_empty_collection_returns_nothing(
+    store: LibraryStore, fake_embedder: FakeEmbedder
+) -> None:
+    assert store.search("Raft", fake_embedder.embed_question("Raft"), 5, "hybrid") == []
