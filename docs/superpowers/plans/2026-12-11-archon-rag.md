@@ -107,7 +107,7 @@ allowed_importers = ["archon.library.chunking"]
 |---|---|---|
 | 3 | `pypdfium2`, `pypdfium2_raw` | `archon.library.book_structure` |
 | 4 | `docling`, `docling_core` | `archon.library.chunking` |
-| 5 (7 extends) | `sentence_transformers` | `archon.library.embedder` (+ `archon.answering.reranker`) |
+| 5 (7 extends) | `sentence_transformers` | `archon.library.embedder` (+ `archon.answering.reranker`); Task 5 names it "Only the embedder imports sentence-transformers", Task 7 renames it "Only the embedder and reranker import sentence-transformers" |
 | 6 | `qdrant_client` | `archon.library.store` |
 | 11 | `langchain_ollama` | `archon.answering.chat_model` |
 | 12 | `langgraph` | `archon.answering.graph` |
@@ -215,15 +215,11 @@ Done by `docs/superpowers/plans/2026-12-12-archon-chunking.md` (spec: `docs/supe
 
 ### Task 5: Embedder
 
-**Files:** Create `src/archon/library/embedder.py`, `tests/library/test_embedder.py`; modify `pyproject.toml` (Import contracts: sentence-transformers).
+Done by `docs/superpowers/plans/2026-12-12-archon-embedder.md` (spec: `docs/superpowers/specs/2026-12-12-archon-embedder-design.md`).
 
 **Interfaces:**
-- Produces: `class TextEmbedder` with `__init__(self, model_name: str, device: str)`, `dimension: int` (property), `embed_chunks(self, texts: Sequence[str]) -> list[list[float]]`, `embed_question(self, text: str) -> list[float]`. Wraps `SentenceTransformer`, `normalize_embeddings=True`, batch size 16. No `Settings` import: callers pass the model name and device.
-- Conftest produces `FakeEmbedder` (same methods, dimension 8, deterministic vectors from text hash) for later tasks.
-
-- [ ] **Step 1: Write failing test** with `SentenceTransformer` monkeypatched to a stub: `test_embed_question_returns_normalized_vector_from_model` and `test_device_is_passed_to_model` (stub records `device="cpu"`). Integration test `test_bge_m3_dimension_is_1024`.
-- [ ] **Step 2–4:** run FAIL → implement → gate PASS.
-- [ ] **Step 5: Commit** `feat(library): bge-m3 text embedder`.
+- Produces (`library/embedder.py`, the sentence-transformers wrapper): `class TextEmbedder` with `__init__(self, model_name: str, device: str)` (raises `ValueError` naming the model if it reports no fixed vector size), property `dimension -> int`, `embed_chunks(self, contextualized_texts: Sequence[str]) -> list[list[float]]` (`encode_document`, normalized, batch size 16) and `embed_question(self, question: str) -> list[float]` (`encode_query`, normalized). No progress bar; vectors are plain `list[float]`.
+- Produces (`tests/conftest.py`): fixture `fake_embedder` returning a `FakeEmbedder` with the same methods, `dimension = 8`, normalized vectors derived from SHA-256 of the text; a question and a chunk with the same text get the same vector. Tests take the fixture; nothing imports the class at runtime.
 
 ---
 
@@ -232,7 +228,7 @@ Done by `docs/superpowers/plans/2026-12-12-archon-chunking.md` (spec: `docs/supe
 **Files:** Create `src/archon/library/store.py`, `tests/library/test_store.py`, `docker-compose.yml` (Qdrant service only for now); modify `pyproject.toml` (Import contracts: qdrant-client).
 
 **Interfaces:**
-- Consumes: `Chunk` (from `chunks.py`), `Location`, `SearchMode`.
+- Consumes: `Chunk` (from `chunks.py`), `Location`, `SearchMode`. The collection is sized with `TextEmbedder.dimension`; tests take vectors from the `fake_embedder` fixture.
 - Produces:
   - `@dataclass(frozen=True) class Candidate: chunk: Chunk; score: float`.
   - `class LibraryStore` with `__init__(self, client: QdrantClient, collection_name: str, dimension: int)`, `@classmethod connect(cls, url: str, collection_name: str, dimension: int) -> LibraryStore` (builds the `QdrantClient`, so callers never import qdrant-client), and:
@@ -268,10 +264,10 @@ Done by `docs/superpowers/plans/2026-12-12-archon-chunking.md` (spec: `docs/supe
 
 **Interfaces:**
 - Consumes: `find_books`, `BookChunker`, `BookWithoutTextError`, `UnreadableBookError`, `TextEmbedder`, `LibraryStore`.
-- Produces: `@dataclass class IngestionReport: added: list[str]; replaced: list[str]; skipped: list[str]; removed: list[str]; empty: list[str]`; `ingest_library(books: Sequence[BookFile], store: LibraryStore, embedder: TextEmbedder, chunk: Callable[[BookFile], list[Chunk]]) -> IngestionReport` in `library/ingestion.py`; `main() -> None` in the entry point `ingest.py` (layer 1): `get_settings()`, `find_books(settings.books_dir)`, `TextEmbedder(settings.embedding_model, settings.model_device)`, `LibraryStore.connect(settings.qdrant_url, settings.collection_name, embedder.dimension)`, `ensure_collection()`, `ingest_library(..., chunk=BookChunker(settings.embedding_model, settings.chunk_max_tokens, settings.model_device).chunk_book)` (one `BookChunker` per run, so Docling's models load once), then prints the report.
+- Produces: `@dataclass class IngestionReport: added: list[str]; replaced: list[str]; skipped: list[str]; removed: list[str]; empty: list[str]`; `ingest_library(books: Sequence[BookFile], store: LibraryStore, embedder: TextEmbedder, chunk: Callable[[BookFile], list[Chunk]]) -> IngestionReport` in `library/ingestion.py`; `main() -> None` in the entry point `ingest.py` (layer 1): `get_settings()`, `find_books(settings.books_dir)`, `TextEmbedder(settings.embedding_model, settings.model_device)`, `LibraryStore.connect(settings.qdrant_url, settings.collection_name, embedder.dimension)`, `ensure_collection()`, `ingest_library(..., chunk=BookChunker(settings.embedding_model, settings.chunk_max_tokens, settings.model_device).chunk_book)` (one `BookChunker` per run, so Docling's models load once), then prints the report. Before embedding each book, ingestion prints one progress line, e.g. `Embedding <title> (<n> chunks)…` (the embedder itself prints nothing).
 - Rules: unchanged fingerprint → skipped; new title → added; changed fingerprint → replaced; indexed title not on disk → `remove_book` and reported removed; `BookWithoutTextError` (e.g. scanned PDF) → reported empty, nothing stored; `UnreadableBookError` → reported with its message, nothing stored (whether the run then continues is decided in Task 8).
 
-- [ ] **Steps:** failing tests with `FakeEmbedder`, an in-memory fake store and a fake `chunk` callable: `test_new_book_is_added`, `test_unchanged_book_is_skipped_without_chunking`, `test_changed_book_is_replaced`, `test_deleted_book_is_removed` (Review Focus 5), `test_book_without_text_is_reported_empty`, and in `tests/test_ingest.py` `test_main_prints_report` (parts monkeypatched); FAIL → implement → gate PASS → manual check: put one real book in `data/books/`, run `uv run archon-ingest` twice, second run reports it skipped → commit `feat(library): idempotent ingestion command`.
+- [ ] **Steps:** failing tests with the `fake_embedder` fixture, an in-memory fake store and a fake `chunk` callable: `test_new_book_is_added`, `test_unchanged_book_is_skipped_without_chunking`, `test_changed_book_is_replaced`, `test_deleted_book_is_removed` (Review Focus 5), `test_book_without_text_is_reported_empty`, and in `tests/test_ingest.py` `test_main_prints_report` (parts monkeypatched); FAIL → implement → gate PASS → manual check: put one real book in `data/books/`, run `uv run archon-ingest` twice, second run reports it skipped → commit `feat(library): idempotent ingestion command`.
 
 ---
 
