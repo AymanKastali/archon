@@ -61,9 +61,11 @@ class Candidate:
     score: float  # order only: RRF score in hybrid mode, cosine in dense mode
 
 class LibraryStore:
-    def __init__(self, client: QdrantClient, collection_name: str, dimension: int) -> None: ...
+    def __init__(self, client: QdrantClient, collection_name: str, dimension: int,
+                 embedding_model: str) -> None: ...
     @classmethod
-    def connect(cls, url: str, collection_name: str, dimension: int) -> LibraryStore: ...
+    def connect(cls, url: str, collection_name: str, dimension: int,
+                embedding_model: str) -> LibraryStore: ...
     @property
     def collection_name(self) -> str: ...
     def ensure_collection(self) -> None: ...
@@ -79,6 +81,7 @@ This matches the plan. `connect` builds the client so callers never import
 qdrant-client; the constructor takes a client so unit tests can pass a mock.
 No `Settings` import: ingestion and `build_answering_services()` pass
 `settings.qdrant_url`, `settings.collection_name`, `TextEmbedder.dimension`,
+`settings.embedding_model`,
 `settings.candidate_count` and `settings.search_mode`.
 
 ## Decisions
@@ -116,12 +119,19 @@ practice throughout, and said questions usually search **all books**
   size, and saying to set `ARCHON_COLLECTION_NAME` to a new name and re-ingest.
   This happens when the embedding model is changed by setting. Failing at
   startup beats failing, or silently mis-searching, at the first query.
+- The collection's metadata records `embedding_model` (the model name). An
+  existing collection recorded with another name, or none, also raises
+  `CollectionMismatchError`: two models can make vectors of the same size
+  that are still not comparable, and the size check alone would miss that.
 
 ### Points
 
-- One point per chunk. Point id = `uuid5(NAMESPACE_URL, f"{fingerprint}:{index}")`,
-  as the plan says: the same book file always gives the same ids, so a repeat
-  upload overwrites instead of duplicating.
+- One point per chunk. Point id =
+  `uuid5(NAMESPACE_URL, f"{book_title}:{fingerprint}:{index}")`: the same book
+  always gives the same ids, so a repeat upload overwrites instead of
+  duplicating. **Departure from the plan**, which left out the title: the same
+  PDF saved under two names would otherwise share ids, and each title would
+  overwrite the other on every run (found in the final review).
 - Vectors: `"dense"` = the embedder's vector; `"bm25"` =
   `models.Document(text=chunk.contextualized_text, model="Qdrant/bm25")`.
   Chunks and questions go through the same BM25 model, as Qdrant requires.
@@ -216,6 +226,7 @@ recording stub or `unittest.mock`):
   title and storing under another would orphan points.
 - `test_dense_search_filters_by_book`
 - `test_point_without_payload_is_reported`
+- `test_collection_without_recorded_model_is_rejected`
 - `test_connect_sends_documents_to_the_server`: `cloud_inference=True`.
 
 **Integration tests** (marked `integration`; skipped when
@@ -236,6 +247,8 @@ collection named `test_<uuid4 hex>` and deletes it afterwards):
 - `test_remove_book`
 - `test_ensure_collection_is_idempotent`
 - `test_collection_with_other_dimension_is_rejected`
+- `test_collection_for_another_embedding_model_is_rejected`
+- `test_same_file_under_two_titles_keeps_both`
 
 ## Left to the builder
 

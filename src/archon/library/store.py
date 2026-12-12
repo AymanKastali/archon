@@ -20,6 +20,8 @@ KEYWORD_VECTOR = "bm25"
 # Qdrant computes this BM25 model on the server, for chunks and questions alike.
 KEYWORD_MODEL = "Qdrant/bm25"
 RENAME_COLLECTION_ADVICE = "Set ARCHON_COLLECTION_NAME to a new name and ingest the books again."
+# Collection metadata key naming the embedding model the dense vectors came from.
+EMBEDDING_MODEL_KEY = "embedding_model"
 # Payload keys the store filters on or checks books with; `_StoredChunk` lists them all.
 BOOK_TITLE_KEY = "book_title"
 FINGERPRINT_KEY = "fingerprint"
@@ -41,26 +43,31 @@ class Candidate:
 class LibraryStore:
     """One Qdrant collection holding every indexed book's chunks."""
 
-    def __init__(self, client: QdrantClient, collection_name: str, dimension: int) -> None:
+    def __init__(
+        self, client: QdrantClient, collection_name: str, dimension: int, embedding_model: str
+    ) -> None:
         self._client = client
         self._collection_name = collection_name
         self._dimension = dimension
+        self._embedding_model = embedding_model
 
     @classmethod
-    def connect(cls, url: str, collection_name: str, dimension: int) -> LibraryStore:
+    def connect(
+        cls, url: str, collection_name: str, dimension: int, embedding_model: str
+    ) -> LibraryStore:
         """A store on the Qdrant server at `url`; nothing is sent until the first call."""
         # "cloud" inference means server-side: the server, not this process, computes BM25.
         client = QdrantClient(url=url, cloud_inference=True)
-        return cls(client, collection_name, dimension)
+        return cls(client, collection_name, dimension, embedding_model)
 
     @property
     def collection_name(self) -> str:
         return self._collection_name
 
     def ensure_collection(self) -> None:
-        """Create the collection if it is missing; reject one sized for another embedding model."""
+        """Create the collection if it is missing; reject one built for another embedding model."""
         if self._client.collection_exists(self._collection_name):
-            self._require_matching_dimension()
+            self._require_matching_collection()
             return
         self._client.create_collection(
             self._collection_name,
@@ -72,13 +79,21 @@ class LibraryStore:
             sparse_vectors_config={
                 KEYWORD_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
             },
+            # Two models can share a vector size yet place texts differently: record which.
+            metadata={EMBEDDING_MODEL_KEY: self._embedding_model},
         )
         self._client.create_payload_index(
             self._collection_name, BOOK_TITLE_KEY, models.PayloadSchemaType.KEYWORD
         )
 
-    def _require_matching_dimension(self) -> None:
-        vectors = self._client.get_collection(self._collection_name).config.params.vectors
+    def _require_matching_collection(self) -> None:
+        config = self._client.get_collection(self._collection_name).config
+        self._require_matching_dimension(config.params.vectors)
+        self._require_matching_embedding_model(config.metadata or {})
+
+    def _require_matching_dimension(
+        self, vectors: models.VectorParams | dict[str, models.VectorParams] | None
+    ) -> None:
         if not isinstance(vectors, dict) or DENSE_VECTOR not in vectors:
             message = (
                 f"Collection {self._collection_name!r} has no {DENSE_VECTOR!r} vector, so Archon "
@@ -91,6 +106,21 @@ class LibraryStore:
                 f"Collection {self._collection_name!r} holds vectors of size {stored_dimension}, "
                 f"but the embedding model makes vectors of size {self._dimension}. "
                 f"{RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+
+    def _require_matching_embedding_model(self, metadata: dict[str, Any]) -> None:
+        stored_model = metadata.get(EMBEDDING_MODEL_KEY)
+        if stored_model is None:
+            message = (
+                f"Collection {self._collection_name!r} records no embedding model, so it may "
+                f"hold vectors from another model. {RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+        if stored_model != self._embedding_model:
+            message = (
+                f"Collection {self._collection_name!r} was built with embedding model "
+                f"{stored_model!r}, not {self._embedding_model!r}. {RENAME_COLLECTION_ADVICE}"
             )
             raise CollectionMismatchError(message)
 
@@ -230,14 +260,19 @@ def _point(
     fingerprint: str, index: int, chunk: Chunk, vector: list[float], book_chunk_count: int
 ) -> models.PointStruct:
     return models.PointStruct(
-        # The same book file always gives the same ids, so a repeated upload overwrites.
-        id=str(uuid5(NAMESPACE_URL, f"{fingerprint}:{index}")),
+        id=_point_id(chunk.location.book_title, fingerprint, index),
         vector={
             DENSE_VECTOR: vector,
             KEYWORD_VECTOR: models.Document(text=chunk.contextualized_text, model=KEYWORD_MODEL),
         },
         payload=_payload(chunk, fingerprint, book_chunk_count),
     )
+
+
+def _point_id(book_title: str, fingerprint: str, index: int) -> str:
+    # Ids depend only on title, fingerprint and position, so a repeated upload overwrites;
+    # including the title keeps one file stored under two titles as two books.
+    return str(uuid5(NAMESPACE_URL, f"{book_title}:{fingerprint}:{index}"))
 
 
 def _payload(chunk: Chunk, fingerprint: str, book_chunk_count: int) -> _StoredChunk:
@@ -296,4 +331,5 @@ class _StoredChunk(TypedDict):
 
 
 class CollectionMismatchError(Exception):
-    """The collection was built for an embedding model with another vector size."""
+    """The existing collection was not built for this embedding model (another vector size or
+    model name), so its vectors cannot be searched."""

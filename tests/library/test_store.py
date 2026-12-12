@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from tests.conftest import FakeEmbedder
 
 QDRANT_URL = "http://localhost:6333"
+EMBEDDING_MODEL = "fake/embedder"
 
 
 def make_chunks(book_title: str, texts: Sequence[str]) -> list[Chunk]:
@@ -61,7 +62,9 @@ def qdrant() -> QdrantClient:
 @pytest.fixture
 def store(qdrant: QdrantClient, fake_embedder: FakeEmbedder) -> Iterator[LibraryStore]:
     collection_name = f"test_{uuid4().hex}"
-    library_store = LibraryStore.connect(QDRANT_URL, collection_name, fake_embedder.dimension)
+    library_store = LibraryStore.connect(
+        QDRANT_URL, collection_name, fake_embedder.dimension, EMBEDDING_MODEL
+    )
     library_store.ensure_collection()
     yield library_store
     qdrant.delete_collection(collection_name)
@@ -73,26 +76,36 @@ def store(qdrant: QdrantClient, fake_embedder: FakeEmbedder) -> Iterator[Library
 def test_connect_sends_documents_to_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
     client_class = MagicMock()
     monkeypatch.setattr(store_module, "QdrantClient", client_class)
-    LibraryStore.connect("http://qdrant:6333", "library", 8)
+    LibraryStore.connect("http://qdrant:6333", "library", 8, EMBEDDING_MODEL)
     client_class.assert_called_once_with(url="http://qdrant:6333", cloud_inference=True)
 
 
+def test_collection_without_recorded_model_is_rejected() -> None:
+    client = MagicMock()
+    client.collection_exists.return_value = True
+    config = client.get_collection.return_value.config
+    config.params.vectors = {"dense": models.VectorParams(size=8, distance=models.Distance.COSINE)}
+    config.metadata = None
+    with pytest.raises(CollectionMismatchError, match="records no embedding model"):
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+
+
 def test_replace_book_rejects_mismatched_vectors() -> None:
-    library_store = LibraryStore(MagicMock(), "library", 8)
+    library_store = LibraryStore(MagicMock(), "library", 8, EMBEDDING_MODEL)
     chunks = make_chunks("Book A", ["one", "two"])
     with pytest.raises(ValueError, match="Book A"):
         library_store.replace_book("Book A", "fp", chunks, [[0.0] * 8])
 
 
 def test_replace_book_rejects_chunks_of_another_book() -> None:
-    library_store = LibraryStore(MagicMock(), "library", 8)
+    library_store = LibraryStore(MagicMock(), "library", 8, EMBEDDING_MODEL)
     chunks = make_chunks("Book B", ["one"])
     with pytest.raises(ValueError, match="Book B"):
         library_store.replace_book("Book A", "fp", chunks, [[0.0] * 8])
 
 
 def test_replace_book_rejects_a_book_without_chunks() -> None:
-    library_store = LibraryStore(MagicMock(), "library", 8)
+    library_store = LibraryStore(MagicMock(), "library", 8, EMBEDDING_MODEL)
     with pytest.raises(ValueError, match="Book A"):
         library_store.replace_book("Book A", "fp", [], [])
 
@@ -100,7 +113,9 @@ def test_replace_book_rejects_a_book_without_chunks() -> None:
 def test_hybrid_search_builds_rrf_query_with_book_filter() -> None:
     client = MagicMock()
     client.query_points.return_value.points = []
-    LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "hybrid", books=["Book A"])
+    LibraryStore(client, "library", 8, EMBEDDING_MODEL).search(
+        "Raft", [0.1] * 8, 5, "hybrid", books=["Book A"]
+    )
     query = client.query_points.call_args.kwargs
     book_filter = models.Filter(
         must=[models.FieldCondition(key="book_title", match=models.MatchAny(any=["Book A"]))]
@@ -118,7 +133,9 @@ def test_hybrid_search_builds_rrf_query_with_book_filter() -> None:
 def test_empty_book_list_searches_all_books() -> None:
     client = MagicMock()
     client.query_points.return_value.points = []
-    LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "hybrid", books=[])
+    LibraryStore(client, "library", 8, EMBEDDING_MODEL).search(
+        "Raft", [0.1] * 8, 5, "hybrid", books=[]
+    )
     prefetches = client.query_points.call_args.kwargs["prefetch"]
     assert [prefetch.filter for prefetch in prefetches] == [None, None]
 
@@ -126,7 +143,9 @@ def test_empty_book_list_searches_all_books() -> None:
 def test_dense_search_filters_by_book() -> None:
     client = MagicMock()
     client.query_points.return_value.points = []
-    LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "dense", books=["Book A"])
+    LibraryStore(client, "library", 8, EMBEDDING_MODEL).search(
+        "Raft", [0.1] * 8, 5, "dense", books=["Book A"]
+    )
     query = client.query_points.call_args.kwargs
     assert query["using"] == "dense"
     assert query["query_filter"] == models.Filter(
@@ -138,7 +157,7 @@ def test_point_without_payload_is_reported() -> None:
     client = MagicMock()
     client.query_points.return_value.points = [models.ScoredPoint(id=7, version=1, score=0.5)]
     with pytest.raises(ValueError, match="7"):
-        LibraryStore(client, "library", 8).search("Raft", [0.1] * 8, 5, "dense")
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).search("Raft", [0.1] * 8, 5, "dense")
 
 
 # Integration tests: a real Qdrant, one throwaway collection per test.
@@ -152,11 +171,28 @@ def test_ensure_collection_is_idempotent(store: LibraryStore) -> None:
 
 @pytest.mark.integration
 def test_collection_with_other_dimension_is_rejected(store: LibraryStore) -> None:
-    other_model_store = LibraryStore.connect(QDRANT_URL, store.collection_name, 16)
+    other_model_store = LibraryStore.connect(QDRANT_URL, store.collection_name, 16, EMBEDDING_MODEL)
     with pytest.raises(CollectionMismatchError, match=store.collection_name) as error:
         other_model_store.ensure_collection()
     assert "size 8" in str(error.value)
     assert "size 16" in str(error.value)
+
+
+@pytest.mark.integration
+def test_collection_for_another_embedding_model_is_rejected(store: LibraryStore) -> None:
+    same_size_store = LibraryStore.connect(QDRANT_URL, store.collection_name, 8, "other/model")
+    with pytest.raises(CollectionMismatchError, match="other/model") as error:
+        same_size_store.ensure_collection()
+    assert EMBEDDING_MODEL in str(error.value)
+
+
+@pytest.mark.integration
+def test_same_file_under_two_titles_keeps_both(
+    store: LibraryStore, fake_embedder: FakeEmbedder
+) -> None:
+    index_book(store, fake_embedder, "Copy A", ["one", "two"], "same-fp")
+    index_book(store, fake_embedder, "Copy B", ["one", "two"], "same-fp")
+    assert store.indexed_books() == {"Copy A": "same-fp", "Copy B": "same-fp"}
 
 
 @pytest.mark.integration
