@@ -2,6 +2,7 @@
 
 import logging
 import sys
+import time
 from typing import TYPE_CHECKING
 
 import structlog
@@ -22,6 +23,7 @@ OUTSIDE_LIBRARY_LEVEL = logging.WARNING
 OUTSIDE_LOGGERS_WITH_OWN_HANDLERS = ("transformers", "huggingface_hub")
 JSON_FORMAT: LogFormat = "json"  # the other format, console, is the default
 CONSOLE_TIME_FORMAT = "%H:%M:%S"
+SECONDS_DECIMALS = 1  # of a timed event's `seconds` field
 
 
 def configure_logging(level: LogLevel, log_format: LogFormat) -> None:
@@ -45,6 +47,18 @@ def configure_logging(level: LogLevel, log_format: LogFormat) -> None:
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     """The logger for the module `name` (pass `__name__`); its events carry it as `logger`."""
     return structlog.stdlib.get_logger(name)
+
+
+class Stopwatch:
+    """Times a step for the `seconds` field of its log event; starts when created."""
+
+    def __init__(self) -> None:
+        self._started_at = time.perf_counter()
+
+    def elapsed_seconds(self) -> float:
+        """Wall-clock seconds since the stopwatch started, to one decimal."""
+        elapsed = time.perf_counter() - self._started_at
+        return round(elapsed, SECONDS_DECIMALS)
 
 
 def _shared_processors(log_format: LogFormat) -> list[Processor]:

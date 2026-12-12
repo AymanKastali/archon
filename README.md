@@ -103,8 +103,11 @@ make ingest            # or: uv run archon-ingest
 
 The library then matches the folder: new books are added, changed ones
 replaced, unchanged ones skipped in seconds, and books whose file is gone are
-removed. Each step prints a progress line, and the run ends with a report that
-lists every book under what happened to it:
+removed. Each step is logged on standard error (colored lines on a terminal;
+`ARCHON_LOG_FORMAT=json` for one JSON object per line, `ARCHON_LOG_LEVEL=debug`
+for more detail), and the report goes to standard output, so
+`make ingest 2> ingest.log` keeps a record of the run. The report lists every
+book under what happened to it:
 
 | Heading | Meaning |
 |---|---|

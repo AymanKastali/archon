@@ -144,8 +144,36 @@ Qdrant check. The folder is not a field of `ingestion_started`: the run is
 never given it, and the report's heading names it.
 
 `seconds` is wall-clock time, rounded to one decimal, measured with
-`time.perf_counter`. On `book_stored` it runs from `book_reading` to the
+`time.perf_counter` by a `Stopwatch` from `logs.py`, so no other module picks a
+clock. On `book_stored` it runs from `book_reading` to the
 end of storing, so it is the book's whole cost.
+
+## Events across the library and the reranker
+
+Added at the owner's request once the logger existed: every part that does
+slow or one-off work logs it. These are `debug` events, except creating
+the collection, which changes the store and happens once, so it is `info`.
+With the default level only the ingestion events above show; `debug` shows
+where the time goes inside a book.
+
+| Module | Event | Level | Fields |
+|---|---|---|---|
+| `library/books.py` | `books_folder_scanned` | debug | `books_dir`, `books_found`, `seconds` (includes fingerprinting) |
+| `library/book_structure.py` | `book_structure_read` | debug | `file`, `pages`, `bookmarks`, `has_printed_page_numbers` |
+| `library/chunking.py` | `book_converted` | debug | `file`, `seconds` (Docling's conversion alone) |
+| `library/chunking.py` | `book_chunked` | debug | `file`, `chunks` |
+| `library/embedder.py` | `embedding_model_loaded` | debug | `model`, `device`, `dimension`, `seconds` |
+| `library/embedder.py` | `chunks_embedded` | debug | `chunks`, `seconds` |
+| `library/store.py` | `collection_created` | info | `collection`, `embedding_model`, `dimension` |
+| `library/store.py` | `book_chunks_stored` | debug | `title`, `chunks` |
+| `library/store.py` | `book_chunks_deleted` | debug | `title` |
+| `library/store.py` | `library_searched` | debug | `mode` (`hybrid` or `dense`), `candidates`, `seconds` |
+| `answering/reranker.py` | `reranker_model_loaded` | debug | `model`, `device`, `seconds` |
+| `answering/reranker.py` | `candidates_reranked` | debug | `candidates`, `kept`, `seconds` |
+
+`file` is the PDF's file name, as in the unreadable-book messages; these
+modules see a path, not a title. A question's text is never logged: the
+events carry counts and times only.
 
 ## What stays as it is
 

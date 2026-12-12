@@ -1,11 +1,12 @@
 import json
 import logging
 import sys
+import time
 import warnings
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from archon.logs import configure_logging, get_logger
+from archon.logs import Stopwatch, configure_logging, get_logger
 
 if TYPE_CHECKING:
     import pytest
@@ -153,3 +154,10 @@ def test_configuring_twice_leaves_one_handler(capsys: pytest.CaptureFixture[str]
     assert len(logging.getLogger().handlers) == 1
     get_logger("archon.test").info("book_stored")
     assert len(json_events(capsys.readouterr().err)) == 1
+
+
+def test_stopwatch_gives_elapsed_seconds_to_one_decimal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "perf_counter", lambda: 9.66)
+    stopwatch = Stopwatch()
+    monkeypatch.setattr(time, "perf_counter", lambda: 12.0)
+    assert stopwatch.elapsed_seconds() == 2.3

@@ -10,6 +10,7 @@ meanings. If a new concept is hard to name, settle the name here first.
 | **Book** | One reference PDF the owner supplied, identified by its title. | document, file, source |
 | **Library** | The set of all ingested books. | corpus, collection, knowledge base |
 | **Ingestion** | Turning books into searchable chunks: parse, chunk, embed, store. | indexing, loading |
+| **Not added** | A book in the folder that ingestion left out of the library: it has no text layer or cannot be read. An earlier complete version, if any, stays. | rejected, failed |
 | **Fingerprint** | SHA-256 of a book's file; an unchanged fingerprint means the book is skipped on re-ingestion. | hash, checksum |
 | **Chunk** | A contiguous passage of one book, cut along the book's own structure, stored with its location. | node, split, document, segment |
 | **Heading path** | `Book › Chapter › Section` prefixed to a chunk's text before embedding and keyword indexing. | breadcrumb, context header |

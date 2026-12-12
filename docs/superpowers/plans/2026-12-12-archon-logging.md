@@ -165,7 +165,7 @@ Expected: `make check` passes with every contract KEPT.
 - `test_unchanged_book_logs_skipped`: `event_named(run, "book_skipped")["title"] == "DDIA"`, and no `book_reading`.
 - `test_new_book_logs_reading_embedding_and_stored` (replaces `test_progress_names_each_step`): names after `ingestion_started` are `["book_reading", "book_embedding", "book_stored", "ingestion_finished"]`; `book_embedding` has `chunks == 2`; `book_stored` has `outcome == "added"`, `chunks == 2`, float `seconds`, `log_level == "info"`.
 - `test_changed_book_logs_outcome_replaced`: `book_stored["outcome"] == "replaced"`.
-- `test_rejected_book_logs_not_added_as_a_warning`: an unreadable changed book → `book_not_added` with `log_level == "warning"`, its `reason`, `previous_version_kept is True`; `ingestion_finished["not_added_count"] == 1`.
+- `test_not_added_book_logs_not_added_as_a_warning`: an unreadable changed book → `book_not_added` with `log_level == "warning"`, its `reason`, `previous_version_kept is True`; `ingestion_finished["not_added_count"] == 1`.
 
 - [ ] **Step 2: Run them to verify they fail**
 
@@ -174,7 +174,7 @@ Expected: FAIL — `TypeError` on the missing `report_progress` argument, or mis
 
 - [ ] **Step 3: Implement in `library/ingestion.py`**
 
-`_log = get_logger(__name__)` after the imports. Remove `report_progress` from `ingest_library` and `_IngestionRun`. `ingest_library` logs `ingestion_started` first and `ingestion_finished` last, timing the whole run; each `_report_progress(...)` becomes its event from the spec's table; `_ingest` takes the book's start time before `book_reading` and passes it on, so `book_stored`'s `seconds` covers read to stored; the two rejection branches log `book_not_added` (one helper, called from `_rejected_book`'s callers, so both branches share it). `outcome` is `"replaced"` or `"added"` from the same `_was_stored_before` check that picks the list.
+`_log = get_logger(__name__)` after the imports. Remove `report_progress` from `ingest_library` and `_IngestionRun`. `ingest_library` logs `ingestion_started` first and `ingestion_finished` last, timing the whole run; each `_report_progress(...)` becomes its event from the spec's table; `_ingest` takes the book's start time before `book_reading` and passes it on, so `book_stored`'s `seconds` covers read to stored; the two rejection branches log `book_not_added` (one helper, called from `_not_added_book`'s callers, so both branches share it). `outcome` is `"replaced"` or `"added"` from the same `_was_stored_before` check that picks the list.
 
 - [ ] **Step 4: Update `ingest.py`'s call and the test stub**
 
@@ -240,3 +240,26 @@ In "Ingesting the books": the run logs each step on standard error (console form
 
 Review `src/`, fix, then `git add src/archon/ingest.py tests/test_ingest.py README.md`, `make check`, and
 `git commit -m "feat: archon-ingest logs through structlog, with crashes as events"`.
+
+---
+
+### Task 4: Log events across the library and the reranker
+
+Added at the owner's request after the plan was written. Spec: "Events across the library and the reranker".
+
+**Files:**
+- Modify: `src/archon/library/books.py`, `book_structure.py`, `chunking.py`, `embedder.py`, `store.py`, `src/archon/answering/reranker.py`
+- Test: the matching files under `tests/library/` and `tests/answering/`
+
+**Interfaces:**
+- Consumes: `get_logger` (Task 1); `Stopwatch` from `archon/logs.py` (added with Tasks 2–3): `stopwatch = Stopwatch()` before the step, `seconds=stopwatch.elapsed_seconds()` (one decimal) in its event. No module imports `time` for an event's timing.
+
+- [ ] **Step 1: Write one failing test per event**, each wrapping the call in `structlog.testing.capture_logs()` and asserting the event's name, `log_level` and every field in the spec's table (fields with `seconds` asserted as a float ≥ 0). Tests that need real models or Qdrant go into the existing integration-marked tests; the rest use the existing fakes and generated PDFs.
+- [ ] **Step 2: Run them to verify they fail**
+Run: `uv run pytest tests/library tests/answering -q --no-cov`
+Expected: FAIL on the missing events.
+- [ ] **Step 3: Add the events**, one `_log = get_logger(__name__)` per module.
+- [ ] **Step 4: Run the tests to verify they pass** (same command, then `uv run pytest -m qdrant -q --no-cov` with Qdrant up).
+Expected: PASS.
+- [ ] **Step 5: Review, gate, commit**
+`git commit -m "feat(library): log events for scanning, parsing, embedding, storing and reranking"`.
