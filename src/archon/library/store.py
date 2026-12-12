@@ -1,0 +1,335 @@
+"""The library store: books' chunks in Qdrant, with dense and keyword (BM25) vectors."""
+
+from dataclasses import dataclass
+from itertools import batched
+from typing import TYPE_CHECKING, Any, TypedDict, cast
+from uuid import NAMESPACE_URL, uuid5
+
+from qdrant_client import QdrantClient, models
+
+from archon.library.chunks import Chunk
+from archon.library.locations import Location
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from archon.settings import SearchMode
+
+DENSE_VECTOR = "dense"
+KEYWORD_VECTOR = "bm25"
+# Qdrant computes this BM25 model on the server, for chunks and questions alike.
+KEYWORD_MODEL = "Qdrant/bm25"
+RENAME_COLLECTION_ADVICE = "Set ARCHON_COLLECTION_NAME to a new name and ingest the books again."
+# Collection metadata key naming the embedding model the dense vectors came from.
+EMBEDDING_MODEL_KEY = "embedding_model"
+# Payload keys the store filters on or checks books with; `_StoredChunk` lists them all.
+BOOK_TITLE_KEY = "book_title"
+FINGERPRINT_KEY = "fingerprint"
+# Each point records how many chunks its book has, so a half-written book is detectable.
+BOOK_CHUNK_COUNT_KEY = "book_chunk_count"
+UPLOAD_BATCH_SIZE = 64
+# Far above the fewer-than-10 books Archon is built for; the facet default is 10.
+MAX_BOOKS = 1000
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A chunk found by search, before reranking."""
+
+    chunk: Chunk
+    score: float  # for ordering only: an RRF score in hybrid mode, cosine in dense mode
+
+
+class LibraryStore:
+    """One Qdrant collection holding every indexed book's chunks."""
+
+    def __init__(
+        self, client: QdrantClient, collection_name: str, dimension: int, embedding_model: str
+    ) -> None:
+        self._client = client
+        self._collection_name = collection_name
+        self._dimension = dimension
+        self._embedding_model = embedding_model
+
+    @classmethod
+    def connect(
+        cls, url: str, collection_name: str, dimension: int, embedding_model: str
+    ) -> LibraryStore:
+        """A store on the Qdrant server at `url`; nothing is sent until the first call."""
+        # "cloud" inference means server-side: the server, not this process, computes BM25.
+        client = QdrantClient(url=url, cloud_inference=True)
+        return cls(client, collection_name, dimension, embedding_model)
+
+    @property
+    def collection_name(self) -> str:
+        return self._collection_name
+
+    def ensure_collection(self) -> None:
+        """Create the collection if it is missing; reject one built for another embedding model."""
+        if self._client.collection_exists(self._collection_name):
+            self._require_matching_collection()
+            return
+        self._client.create_collection(
+            self._collection_name,
+            vectors_config={
+                DENSE_VECTOR: models.VectorParams(
+                    size=self._dimension, distance=models.Distance.COSINE
+                )
+            },
+            sparse_vectors_config={
+                KEYWORD_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
+            },
+            # Two models can share a vector size yet place texts differently: record which.
+            metadata={EMBEDDING_MODEL_KEY: self._embedding_model},
+        )
+        self._client.create_payload_index(
+            self._collection_name, BOOK_TITLE_KEY, models.PayloadSchemaType.KEYWORD
+        )
+
+    def _require_matching_collection(self) -> None:
+        config = self._client.get_collection(self._collection_name).config
+        self._require_matching_dimension(config.params.vectors)
+        self._require_matching_embedding_model(config.metadata or {})
+
+    def _require_matching_dimension(
+        self, vectors: models.VectorParams | dict[str, models.VectorParams] | None
+    ) -> None:
+        if not isinstance(vectors, dict) or DENSE_VECTOR not in vectors:
+            message = (
+                f"Collection {self._collection_name!r} has no {DENSE_VECTOR!r} vector, so Archon "
+                f"did not create it. {RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+        stored_dimension = vectors[DENSE_VECTOR].size
+        if stored_dimension != self._dimension:
+            message = (
+                f"Collection {self._collection_name!r} holds vectors of size {stored_dimension}, "
+                f"but the embedding model makes vectors of size {self._dimension}. "
+                f"{RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+
+    def _require_matching_embedding_model(self, metadata: dict[str, Any]) -> None:
+        stored_model = metadata.get(EMBEDDING_MODEL_KEY)
+        if stored_model is None:
+            message = (
+                f"Collection {self._collection_name!r} records no embedding model, so it may "
+                f"hold vectors from another model. {RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+        if stored_model != self._embedding_model:
+            message = (
+                f"Collection {self._collection_name!r} was built with embedding model "
+                f"{stored_model!r}, not {self._embedding_model!r}. {RENAME_COLLECTION_ADVICE}"
+            )
+            raise CollectionMismatchError(message)
+
+    def indexed_books(self) -> dict[str, str]:
+        """Title -> fingerprint of every book whose chunks are all stored."""
+        facet = self._client.facet(
+            self._collection_name, BOOK_TITLE_KEY, limit=MAX_BOOKS, exact=True
+        )
+        fingerprints_by_title: dict[str, str] = {}
+        # An exact facet still lists a removed book's title, with a count of 0.
+        stored_books = [hit for hit in facet.hits if hit.count > 0]
+        for hit in stored_books:
+            book_title = str(hit.value)
+            book_record = self._book_record(book_title)
+            if book_record is not None and hit.count == book_record[BOOK_CHUNK_COUNT_KEY]:
+                fingerprints_by_title[book_title] = book_record[FINGERPRINT_KEY]
+        return fingerprints_by_title
+
+    def _book_record(self, book_title: str) -> dict[str, Any] | None:
+        """Fingerprint and chunk count, as stored on one of the book's points."""
+        points, _ = self._client.scroll(
+            self._collection_name,
+            scroll_filter=_book_filter([book_title]),
+            limit=1,
+            with_payload=[FINGERPRINT_KEY, BOOK_CHUNK_COUNT_KEY],
+        )
+        if not points:
+            return None  # removed since the facet was counted, e.g. by a concurrent re-ingest
+        return points[0].payload
+
+    def replace_book(
+        self,
+        book_title: str,
+        fingerprint: str,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[list[float]],
+    ) -> None:
+        """Store a book's chunks in place of whatever was stored under its title."""
+        _require_storable_book(book_title, chunks, vectors)
+        self.remove_book(book_title)
+        points = [
+            _point(fingerprint, index, chunk, vector, len(chunks))
+            for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
+        ]
+        for batch in batched(points, UPLOAD_BATCH_SIZE, strict=False):
+            self._client.upsert(self._collection_name, list(batch), wait=True)
+
+    def search(
+        self,
+        question: str,
+        question_vector: list[float],
+        limit: int,
+        mode: SearchMode,
+        books: Sequence[str] | None = None,
+    ) -> list[Candidate]:
+        """Up to `limit` candidates, best first, from the given books, or from all books when none
+        are given."""
+        book_filter = _book_filter(books) if books else None
+        if mode == "dense":
+            points = self._dense_search(question_vector, limit, book_filter)
+        else:
+            points = self._hybrid_search(question, question_vector, limit, book_filter)
+        return [_candidate_from_point(point) for point in points]
+
+    def _dense_search(
+        self, question_vector: list[float], limit: int, book_filter: models.Filter | None
+    ) -> list[models.ScoredPoint]:
+        response = self._client.query_points(
+            self._collection_name,
+            query=question_vector,
+            using=DENSE_VECTOR,
+            query_filter=book_filter,
+            limit=limit,
+        )
+        return response.points
+
+    def _hybrid_search(
+        self,
+        question: str,
+        question_vector: list[float],
+        limit: int,
+        book_filter: models.Filter | None,
+    ) -> list[models.ScoredPoint]:
+        # The filter goes on each side, so neither fills its quota with books left out.
+        by_meaning = models.Prefetch(
+            query=question_vector, using=DENSE_VECTOR, filter=book_filter, limit=limit
+        )
+        by_keywords = models.Prefetch(
+            query=models.Document(text=question, model=KEYWORD_MODEL),
+            using=KEYWORD_VECTOR,
+            filter=book_filter,
+            limit=limit,
+        )
+        response = self._client.query_points(
+            self._collection_name,
+            prefetch=[by_meaning, by_keywords],
+            # Reciprocal rank fusion: merges the two rankings by position, not by score.
+            query=models.FusionQuery(fusion=models.Fusion.RRF),
+            limit=limit,
+        )
+        return response.points
+
+    def remove_book(self, book_title: str) -> None:
+        """Delete every chunk stored under the title; a title not stored is not an error."""
+        self._client.delete(
+            self._collection_name,
+            points_selector=models.FilterSelector(filter=_book_filter([book_title])),
+            wait=True,
+        )
+
+
+def _book_filter(book_titles: Sequence[str]) -> models.Filter:
+    return models.Filter(
+        must=[
+            models.FieldCondition(key=BOOK_TITLE_KEY, match=models.MatchAny(any=list(book_titles)))
+        ]
+    )
+
+
+def _require_storable_book(
+    book_title: str, chunks: Sequence[Chunk], vectors: Sequence[list[float]]
+) -> None:
+    if not chunks:
+        message = f"{book_title}: no chunks to store; a book without text cannot be indexed"
+        raise ValueError(message)
+    other_titles = {chunk.location.book_title for chunk in chunks} - {book_title}
+    if other_titles:
+        # Deleting under one title and storing under another would orphan the stored chunks.
+        message = f"{book_title}: given chunks of {sorted(other_titles)}"
+        raise ValueError(message)
+    if len(chunks) != len(vectors):
+        message = f"{book_title}: {len(chunks)} chunks but {len(vectors)} vectors"
+        raise ValueError(message)
+
+
+def _point(
+    fingerprint: str, index: int, chunk: Chunk, vector: list[float], book_chunk_count: int
+) -> models.PointStruct:
+    return models.PointStruct(
+        id=_point_id(chunk.location.book_title, fingerprint, index),
+        vector={
+            DENSE_VECTOR: vector,
+            KEYWORD_VECTOR: models.Document(text=chunk.contextualized_text, model=KEYWORD_MODEL),
+        },
+        payload=_payload(chunk, fingerprint, book_chunk_count),
+    )
+
+
+def _point_id(book_title: str, fingerprint: str, index: int) -> str:
+    # Ids depend only on title, fingerprint and position, so a repeated upload overwrites;
+    # including the title keeps one file stored under two titles as two books.
+    return str(uuid5(NAMESPACE_URL, f"{book_title}:{fingerprint}:{index}"))
+
+
+def _payload(chunk: Chunk, fingerprint: str, book_chunk_count: int) -> _StoredChunk:
+    location = chunk.location
+    return _StoredChunk(
+        book_title=location.book_title,
+        page_start=location.page_start,
+        page_end=location.page_end,
+        printed_page_start=location.printed_page_start,
+        printed_page_end=location.printed_page_end,
+        chapter=location.chapter,
+        section=location.section,
+        heading_path=chunk.heading_path,
+        text=chunk.text,
+        fingerprint=fingerprint,
+        book_chunk_count=book_chunk_count,
+    )
+
+
+def _candidate_from_point(point: models.ScoredPoint) -> Candidate:
+    if point.payload is None:
+        message = f"Point {point.id} came back from Qdrant without its payload"
+        raise ValueError(message)
+    stored = cast("_StoredChunk", point.payload)  # every point is written by `_payload`
+    return Candidate(chunk=_chunk_from_payload(stored), score=point.score)
+
+
+def _chunk_from_payload(stored: _StoredChunk) -> Chunk:
+    """The inverse of `_payload`: the chunk a stored point was made from."""
+    location = Location(
+        book_title=stored["book_title"],
+        page_start=stored["page_start"],
+        page_end=stored["page_end"],
+        printed_page_start=stored["printed_page_start"],
+        printed_page_end=stored["printed_page_end"],
+        chapter=stored["chapter"],
+        section=stored["section"],
+    )
+    return Chunk(text=stored["text"], heading_path=stored["heading_path"], location=location)
+
+
+class _StoredChunk(TypedDict):
+    """A point's payload: the chunk and its location, plus what marks its book complete."""
+
+    book_title: str
+    page_start: int
+    page_end: int
+    printed_page_start: str
+    printed_page_end: str
+    chapter: str | None
+    section: str | None
+    heading_path: str
+    text: str
+    fingerprint: str
+    book_chunk_count: int
+
+
+class CollectionMismatchError(Exception):
+    """The existing collection was not built for this embedding model (another vector size or
+    model name), so its vectors cannot be searched."""
