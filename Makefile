@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit clean
+.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest clean
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -40,6 +40,9 @@ check: ## Every hook on all files, commit and push stages: exactly what CI runs
 audit: ## Scan the locked dependencies for known vulnerabilities
 	uv export --locked --all-groups --no-emit-project --format requirements.txt \
 		| uvx pip-audit@2.10.1 --strict --disable-pip --requirement /dev/stdin
+
+ingest: ## Index the books in the books folder
+	uv run archon-ingest
 
 clean: ## Remove caches and coverage output
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov dist
