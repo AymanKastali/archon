@@ -4,6 +4,7 @@ import unicodedata
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from archon.library.books import (
     BooksFolderNotFoundError,
@@ -150,3 +151,16 @@ def test_named_pipe_is_not_a_book(tmp_path: Path) -> None:
     # Opening a FIFO blocks forever; it must never reach fingerprinting.
     os.mkfifo(tmp_path / "pipe.pdf")
     assert find_books(tmp_path) == []
+
+
+def test_find_books_logs_the_scan_with_its_count_and_time(tmp_path: Path) -> None:
+    write_file(tmp_path, "DDIA.pdf")
+    write_file(tmp_path, "Kafka.pdf")
+    with capture_logs() as events:
+        find_books(tmp_path)
+    [scanned] = events
+    assert scanned["event"] == "books_folder_scanned"
+    assert scanned["log_level"] == "debug"
+    assert scanned["books_dir"] == str(tmp_path)
+    assert scanned["books_found"] == 2
+    assert scanned["seconds"] >= 0.0

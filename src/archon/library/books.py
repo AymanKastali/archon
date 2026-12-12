@@ -6,15 +6,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from archon.library.text import collapse_whitespace
+from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 BOOK_SUFFIX = ".pdf"  # compared ignoring case
 
+_log = get_logger(__name__)
+
 
 def find_books(books_dir: Path) -> list[BookFile]:
     """One BookFile per PDF directly inside `books_dir`, in alphabetical order of title."""
+    stopwatch = Stopwatch()
     _require_books_folder(books_dir)
     title_by_path = {path: book_title(path) for path in _book_paths(books_dir)}
     _reject_title_collisions(title_by_path)  # before hashing, which is the slow part
@@ -23,6 +27,12 @@ def find_books(books_dir: Path) -> list[BookFile]:
         for path, title in title_by_path.items()
     ]
     books_by_title = sorted(books, key=lambda book: _title_key(book.title))
+    _log.debug(
+        "books_folder_scanned",
+        books_dir=str(books_dir),
+        books_found=len(books_by_title),
+        seconds=stopwatch.elapsed_seconds(),
+    )
     return books_by_title
 
 

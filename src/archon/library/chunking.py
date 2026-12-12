@@ -14,6 +14,7 @@ from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTok
 from archon.library.book_structure import read_book_structure
 from archon.library.books import UnreadableBookError
 from archon.library.chunks import build_chunk
+from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
     from docling.datamodel.document import ConversionResult
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
 # stage (layout, assembly, reading order) fails on the book. A RuntimeError from the machine,
 # such as running out of GPU memory, lands here too; the report then shows that reason.
 DOCLING_CONVERSION_FAILURES = (ConversionError, RuntimeError)
+
+_log = get_logger(__name__)
 
 
 class BookChunker:
@@ -55,9 +58,11 @@ class BookChunker:
         if not chunks:
             message = f"{book.path.name}: no text found; Archon reads text PDFs only (no OCR)"
             raise BookWithoutTextError(message)
+        _log.debug("book_chunked", file=book.path.name, chunks=len(chunks))
         return chunks
 
     def _converted_document(self, book: BookFile) -> DoclingDocument:
+        stopwatch = Stopwatch()
         try:
             result = self._converter.convert(book.path)
         except DOCLING_CONVERSION_FAILURES as error:
@@ -67,6 +72,7 @@ class BookChunker:
         if was_read_only_in_part:
             message = _partial_conversion_message(book, result)
             raise UnreadableBookError(message)
+        _log.debug("book_converted", file=book.path.name, seconds=stopwatch.elapsed_seconds())
         return result.document
 
 

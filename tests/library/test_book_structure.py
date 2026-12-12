@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 import pypdfium2_raw
 import pytest
+from structlog.testing import capture_logs
 
 from archon.library.book_structure import read_book_structure
 from archon.library.books import UnreadableBookError
@@ -115,3 +116,27 @@ def test_pdf_pdfium_cannot_open_is_unreadable(tmp_path: Path) -> None:
     damaged.write_bytes(b"%PDF-1.4 not really a pdf")
     with pytest.raises(UnreadableBookError, match=r"damaged\.pdf"):
         read_book_structure(damaged)
+
+
+def test_read_book_structure_logs_what_the_pdf_records(tmp_path: Path, make_pdf: PdfMaker) -> None:
+    pdf = make_pdf(tmp_path / "book.pdf", THREE_PAGES, CHAPTERS_AND_SECTION)
+    with capture_logs() as events:
+        read_book_structure(pdf)
+    [structure_read] = events
+    assert structure_read == {
+        "event": "book_structure_read",
+        "log_level": "debug",
+        "file": "book.pdf",
+        "pages": 3,
+        "bookmarks": 3,
+        "has_printed_page_numbers": False,
+    }
+
+
+def test_book_structure_read_says_when_the_pdf_has_printed_page_numbers(
+    tmp_path: Path, make_pdf: PdfMaker
+) -> None:
+    pdf = make_pdf(tmp_path / "book.pdf", THREE_PAGES, page_label_styles={1: "r", 3: "D"})
+    with capture_logs() as events:
+        read_book_structure(pdf)
+    assert events[0]["has_printed_page_numbers"] is True
