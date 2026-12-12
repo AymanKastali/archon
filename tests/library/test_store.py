@@ -1,3 +1,4 @@
+import os
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -55,7 +56,10 @@ def qdrant() -> QdrantClient:
     try:
         client.get_collections()
     except Exception:  # noqa: BLE001 - any failure means the server is unusable here
-        pytest.skip(f"Qdrant is not running at {QDRANT_URL}; start it with: docker compose up -d")
+        reason = f"Qdrant is not running at {QDRANT_URL}; start it with: docker compose up -d"
+        if os.environ.get("CI"):
+            pytest.fail(reason)  # CI provides Qdrant, so a skip there would hide lost coverage
+        pytest.skip(reason)
     return client
 
 
@@ -80,14 +84,85 @@ def test_connect_sends_documents_to_the_server(monkeypatch: pytest.MonkeyPatch) 
     client_class.assert_called_once_with(url="http://qdrant:6333", cloud_inference=True)
 
 
-def test_collection_without_recorded_model_is_rejected() -> None:
+def existing_collection(
+    distance: models.Distance = models.Distance.COSINE,
+    keyword_vectors: dict[str, models.SparseVectorParams] | None = None,
+    metadata: dict[str, str] | None = None,
+) -> MagicMock:
+    """A client whose collection already exists, built as Archon builds it unless told otherwise."""
     client = MagicMock()
     client.collection_exists.return_value = True
     config = client.get_collection.return_value.config
-    config.params.vectors = {"dense": models.VectorParams(size=8, distance=models.Distance.COSINE)}
-    config.metadata = None
+    config.params.vectors = {"dense": models.VectorParams(size=8, distance=distance)}
+    config.params.sparse_vectors = (
+        {"bm25": models.SparseVectorParams(modifier=models.Modifier.IDF)}
+        if keyword_vectors is None
+        else keyword_vectors
+    )
+    config.metadata = {"embedding_model": EMBEDDING_MODEL} if metadata is None else metadata
+    return client
+
+
+def test_collection_without_recorded_model_is_rejected() -> None:
+    client = existing_collection(metadata={})
     with pytest.raises(CollectionMismatchError, match="records no embedding model"):
         LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+
+
+def test_collection_without_keyword_vectors_is_rejected() -> None:
+    client = existing_collection(keyword_vectors={})
+    with pytest.raises(CollectionMismatchError, match="'bm25'"):
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+
+
+def test_collection_with_keyword_vectors_without_idf_is_rejected() -> None:
+    client = existing_collection(keyword_vectors={"bm25": models.SparseVectorParams()})
+    with pytest.raises(CollectionMismatchError, match="IDF"):
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+
+
+def test_collection_with_other_distance_is_rejected() -> None:
+    client = existing_collection(distance=models.Distance.EUCLID)
+    with pytest.raises(CollectionMismatchError, match="Euclid"):
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+
+
+def test_existing_collection_gets_its_book_index() -> None:
+    client = existing_collection()
+    LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+    client.create_payload_index.assert_called_once_with(
+        "library", "book_title", models.PayloadSchemaType.KEYWORD, wait=True
+    )
+
+
+def stored_books(counted: int, book_record: list[models.Record]) -> MagicMock:
+    """A client holding "Book A" with `counted` chunks; scrolling it returns `book_record`."""
+    client = MagicMock()
+    client.facet.return_value = models.FacetResponse(
+        hits=[models.FacetValueHit(value="Book A", count=counted)]
+    )
+    client.scroll.return_value = (book_record, None)
+    return client
+
+
+def book_record(book_chunk_count: int) -> list[models.Record]:
+    payload = {"fingerprint": "fp-a", "book_chunk_count": book_chunk_count}
+    return [models.Record(id=1, payload=payload)]
+
+
+def test_indexed_books_reports_a_complete_book() -> None:
+    client = stored_books(counted=3, book_record=book_record(book_chunk_count=3))
+    assert LibraryStore(client, "library", 8, EMBEDDING_MODEL).indexed_books() == {"Book A": "fp-a"}
+
+
+def test_indexed_books_leaves_out_a_book_missing_chunks() -> None:
+    client = stored_books(counted=2, book_record=book_record(book_chunk_count=3))
+    assert LibraryStore(client, "library", 8, EMBEDDING_MODEL).indexed_books() == {}
+
+
+def test_indexed_books_leaves_out_a_book_removed_after_counting() -> None:
+    client = stored_books(counted=3, book_record=[])
+    assert LibraryStore(client, "library", 8, EMBEDDING_MODEL).indexed_books() == {}
 
 
 def test_replace_book_rejects_mismatched_vectors() -> None:
@@ -164,12 +239,26 @@ def test_point_without_payload_is_reported() -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_ensure_collection_is_idempotent(store: LibraryStore) -> None:
     store.ensure_collection()
     assert store.indexed_books() == {}
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
+def test_collection_missing_its_book_index_is_repaired(
+    store: LibraryStore, fake_embedder: FakeEmbedder, qdrant: QdrantClient
+) -> None:
+    # As if a crash had struck between creating the collection and indexing its book titles.
+    qdrant.delete_payload_index(store.collection_name, "book_title", wait=True)
+    store.ensure_collection()
+    index_book(store, fake_embedder, "Book A", ["one"], "fp-a")
+    assert store.indexed_books() == {"Book A": "fp-a"}
+
+
+@pytest.mark.integration
+@pytest.mark.qdrant
 def test_collection_with_other_dimension_is_rejected(store: LibraryStore) -> None:
     other_model_store = LibraryStore.connect(QDRANT_URL, store.collection_name, 16, EMBEDDING_MODEL)
     with pytest.raises(CollectionMismatchError, match=store.collection_name) as error:
@@ -179,6 +268,7 @@ def test_collection_with_other_dimension_is_rejected(store: LibraryStore) -> Non
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_collection_for_another_embedding_model_is_rejected(store: LibraryStore) -> None:
     same_size_store = LibraryStore.connect(QDRANT_URL, store.collection_name, 8, "other/model")
     with pytest.raises(CollectionMismatchError, match="other/model") as error:
@@ -187,6 +277,7 @@ def test_collection_for_another_embedding_model_is_rejected(store: LibraryStore)
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_same_file_under_two_titles_keeps_both(
     store: LibraryStore, fake_embedder: FakeEmbedder
 ) -> None:
@@ -196,6 +287,7 @@ def test_same_file_under_two_titles_keeps_both(
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_replace_book_then_indexed_books(store: LibraryStore, fake_embedder: FakeEmbedder) -> None:
     index_book(store, fake_embedder, "Book A", ["one", "two"], "fp-a")
     index_book(store, fake_embedder, "Book B", ["three"], "fp-b")
@@ -203,6 +295,7 @@ def test_replace_book_then_indexed_books(store: LibraryStore, fake_embedder: Fak
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_replace_book_drops_old_chunks(
     store: LibraryStore, fake_embedder: FakeEmbedder, qdrant: QdrantClient
 ) -> None:
@@ -213,6 +306,7 @@ def test_replace_book_drops_old_chunks(
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_interrupted_book_is_not_reported_as_indexed(
     store: LibraryStore, fake_embedder: FakeEmbedder, qdrant: QdrantClient
 ) -> None:
@@ -223,6 +317,7 @@ def test_interrupted_book_is_not_reported_as_indexed(
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_remove_book(store: LibraryStore, fake_embedder: FakeEmbedder) -> None:
     index_book(store, fake_embedder, "Book A", ["one"])
     index_book(store, fake_embedder, "Book B", ["two"])
@@ -232,8 +327,12 @@ def test_remove_book(store: LibraryStore, fake_embedder: FakeEmbedder) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
+@pytest.mark.parametrize(
+    ("chapter", "section"), [("Preface", None), (None, None), ("2. Logs", "2.1 Segments")]
+)
 def test_search_returns_chunk_with_its_location(
-    store: LibraryStore, fake_embedder: FakeEmbedder
+    store: LibraryStore, fake_embedder: FakeEmbedder, chapter: str | None, section: str | None
 ) -> None:
     location = Location(
         book_title="Book A",
@@ -241,8 +340,8 @@ def test_search_returns_chunk_with_its_location(
         page_end=14,
         printed_page_start="xii",
         printed_page_end="xiv",
-        chapter="Preface",
-        section=None,
+        chapter=chapter,
+        section=section,
     )
     chunk = Chunk(text="Why this book.", heading_path=location.heading_path(), location=location)
     [vector] = fake_embedder.embed_chunks([chunk.contextualized_text])
@@ -252,6 +351,7 @@ def test_search_returns_chunk_with_its_location(
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_hybrid_search_finds_exact_keyword(
     store: LibraryStore, fake_embedder: FakeEmbedder
 ) -> None:
@@ -271,6 +371,7 @@ def test_hybrid_search_finds_exact_keyword(
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_book_filter_limits_results(store: LibraryStore, fake_embedder: FakeEmbedder) -> None:
     index_book(store, fake_embedder, "Book A", ["one", "two"])
     index_book(store, fake_embedder, "Book B", ["three", "four"])
@@ -282,6 +383,7 @@ def test_book_filter_limits_results(store: LibraryStore, fake_embedder: FakeEmbe
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_dense_search_ranks_the_closest_chunk_first(
     store: LibraryStore, fake_embedder: FakeEmbedder
 ) -> None:
@@ -293,6 +395,7 @@ def test_dense_search_ranks_the_closest_chunk_first(
 
 
 @pytest.mark.integration
+@pytest.mark.qdrant
 def test_search_of_empty_collection_returns_nothing(
     store: LibraryStore, fake_embedder: FakeEmbedder
 ) -> None:

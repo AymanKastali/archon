@@ -106,17 +106,22 @@ practice throughout, and said questions usually search **all books**
 
 ### Collection
 
-- `ensure_collection` creates the collection if it does not exist, and is a
-  no-op if it does. It is safe to call on every start.
+- `ensure_collection` creates the collection if it does not exist, and
+  checks it if it does. It is safe to call on every start. It always
+  (re)creates the `book_title` index, which Qdrant treats as a no-op when the
+  index exists: a run cut off between creating the collection and indexing it
+  is repaired by the next start instead of breaking `indexed_books`.
 - Named vectors: `"dense"`, size `dimension`, cosine distance (vectors are
   already normalized, so cosine equals dot product); `"bm25"`, sparse, with
   `modifier=IDF` so Qdrant applies inverse document frequency at query time.
   HNSW and storage settings stay at Qdrant's defaults.
 - Keyword payload index on `book_title`: book filters, per-book deletes and
   per-book counts all filter on it.
-- If the collection exists but its `"dense"` size is not `dimension`, raise
-  `CollectionMismatchError` naming the collection, its size and the expected
-  size, and saying to set `ARCHON_COLLECTION_NAME` to a new name and re-ingest.
+- If the collection exists but has no `"dense"` vector, a `"dense"` size other
+  than `dimension`, a distance other than cosine, or no `"bm25"` vector with
+  IDF, raise
+  `CollectionMismatchError` naming the collection and what differs, and saying
+  to set `ARCHON_COLLECTION_NAME` to a new name and re-ingest.
   This happens when the embedding model is changed by setting. Failing at
   startup beats failing, or silently mis-searching, at the first query.
 - The collection's metadata records `embedding_model` (the model name). An
@@ -227,18 +232,29 @@ recording stub or `unittest.mock`):
 - `test_dense_search_filters_by_book`
 - `test_point_without_payload_is_reported`
 - `test_collection_without_recorded_model_is_rejected`
+- `test_collection_without_keyword_vectors_is_rejected`
+- `test_collection_with_keyword_vectors_without_idf_is_rejected`
+- `test_collection_with_other_distance_is_rejected`
+- `test_existing_collection_gets_its_book_index`
+- `test_indexed_books_reports_a_complete_book`,
+  `test_indexed_books_leaves_out_a_book_missing_chunks`,
+  `test_indexed_books_leaves_out_a_book_removed_after_counting`: the
+  completeness rule, pinned without a server.
 - `test_connect_sends_documents_to_the_server`: `cloud_inference=True`.
 
-**Integration tests** (marked `integration`; skipped when
-`QdrantClient(url).get_collections()` fails; each test uses a fresh
-collection named `test_<uuid4 hex>` and deletes it afterwards):
+**Integration tests** (marked `integration` and `qdrant`; skipped when
+`QdrantClient(url).get_collections()` fails, except under CI, where they
+fail; each test uses a fresh collection named `test_<uuid4 hex>` and deletes
+it afterwards). `make test-qdrant` runs them, and so does the `qdrant-tests`
+pre-push hook; CI starts a Qdrant service container for it, so the store's
+guarantees are checked on every pull request:
 
 - `test_replace_book_then_indexed_books`
 - `test_replace_book_drops_old_chunks`
 - `test_interrupted_book_is_not_reported_as_indexed` (points written with a
   `book_chunk_count` larger than the number written)
 - `test_search_returns_chunk_with_its_location` (round trip equals the
-  original `Chunk`)
+  original `Chunk`, with and without a chapter and a section)
 - `test_hybrid_search_finds_exact_keyword` (a chunk containing "Raft" ranks
   first for "Raft leader election", even with meaningless fake vectors)
 - `test_book_filter_limits_results`
@@ -249,13 +265,15 @@ collection named `test_<uuid4 hex>` and deletes it afterwards):
 - `test_collection_with_other_dimension_is_rejected`
 - `test_collection_for_another_embedding_model_is_rejected`
 - `test_same_file_under_two_titles_keeps_both`
+- `test_collection_missing_its_book_index_is_repaired`
 
 ## Left to the builder
 
 - `upsert` in batches or `upload_points` for writing.
 - Stub shape for the unit tests and test helper names.
 - How `Chunk` is rebuilt from a payload (a small private function is
-  expected).
+  expected). The payload key constants are `Final` literals read from
+  TypedDicts, so the type checker rejects a key the payload does not declare.
 - Docstring wording.
 
 ## Docs to sync in the same change

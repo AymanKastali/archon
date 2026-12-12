@@ -85,6 +85,13 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+      - id: qdrant-tests
+        name: integration tests against Qdrant (CI runs a Qdrant service)
+        entry: make test-qdrant
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
       - id: dependency-audit
         name: dependency vulnerability audit
         entry: make audit
