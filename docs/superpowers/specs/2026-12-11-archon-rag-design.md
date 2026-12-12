@@ -131,6 +131,9 @@ general-knowledge section).
 Fully automatic, in order of preference: the PDF outline (bookmarks) for chapter
 and section, then Docling's detected headings, then page numbers only. A
 reference always shows book and pages; chapter and section appear when known.
+References show printed page numbers (PDF page labels), falling back to
+positions; see the locations spec
+(`docs/superpowers/specs/2026-12-12-archon-locations-design.md`).
 
 ### Serving
 
@@ -180,7 +183,7 @@ Inside each package imports point down too:
 - `answering/`: `graph.py` → `prompts.py` | `assembly.py` | `services.py` →
   `reranker.py` | `chat_model.py` | `events.py` → `answer.py` | `sources.py`.
 - `library/`: `ingestion.py` → `store.py` → `chunking.py` | `embedder.py` →
-  `locations.py` → `books.py`.
+  `book_structure.py` → `locations.py` → `books.py`.
 
 import-linter enforces all of this. A broken contract is fixed by moving code,
 never by loosening the contract.
@@ -193,6 +196,7 @@ never by loosening the contract.
 
   | Library | Wrapper |
   |---|---|
+  | pypdfium2 | `library/book_structure.py` |
   | docling, docling-core | `library/chunking.py` |
   | sentence-transformers | `library/embedder.py`, `answering/reranker.py` |
   | qdrant-client | `library/store.py` |
