@@ -46,7 +46,8 @@ src/archon/
   # Layer 3
   library/
     books.py               BookFile, find_books(), fingerprint
-    locations.py           Location, OutlineEntry, read_outline(), locate()
+    locations.py           OutlineEntry, BookStructure, Location, Bookmark, build_outline(), locate()
+    book_structure.py      read_book_structure() (pypdfium2 wrapper)
     chunking.py            Chunk, chunk_book() (Docling wrapper)
     embedder.py            TextEmbedder (sentence-transformers wrapper, bge-m3)
     store.py               Candidate, LibraryStore (qdrant-client wrapper)
@@ -81,17 +82,17 @@ eval/golden_set.jsonl (owner-reviewed), eval/results.md (generated)
 
 Append each block to `pyproject.toml` in the task named. A contract that names a module that does not exist yet fails `lint-imports`, so none can be added early. `include_external_packages = true` and the top-level layers contract (with `(ingest)`) are already in place.
 
-**Task 2** — layers inside `library/` (layers in parentheses are optional until their module exists):
+**Task 2** (Task 3 adds `(book_structure)`) — layers inside `library/` (layers in parentheses are optional until their module exists):
 
 ```toml
 [[tool.importlinter.contracts]]
-name = "library: ingestion, store, chunking | embedder, locations, books"
+name = "library: ingestion, store, chunking | embedder, book structure, locations, books"
 type = "layers"
 containers = ["archon.library"]
-layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(locations)", "(books)"]
+layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure)", "(locations)", "(books)"]
 ```
 
-**Tasks 4, 5, 6, 7, 11, 12, 13** — one protected contract per wrapped library, added by the task that creates its wrapper (Task 7 adds `archon.answering.reranker` to the sentence-transformers contract Task 5 created):
+**Tasks 3, 4, 5, 6, 7, 11, 12, 13** — one protected contract per wrapped library, added by the task that creates its wrapper (Task 7 adds `archon.answering.reranker` to the sentence-transformers contract Task 5 created):
 
 ```toml
 [[tool.importlinter.contracts]]
@@ -103,6 +104,7 @@ allowed_importers = ["archon.library.chunking"]
 
 | Task | `protected_modules` | `allowed_importers` |
 |---|---|---|
+| 3 | `pypdfium2`, `pypdfium2_raw` | `archon.library.book_structure` |
 | 4 | `docling`, `docling_core` | `archon.library.chunking` |
 | 5 (7 extends) | `sentence_transformers` | `archon.library.embedder` (+ `archon.answering.reranker`) |
 | 6 | `qdrant_client` | `archon.library.store` |
@@ -191,23 +193,12 @@ Done by `docs/superpowers/plans/2026-12-11-archon-books.md` (spec: `docs/superpo
 
 ### Task 3: Locations
 
-**Files:** Create `src/archon/library/locations.py`, `tests/library/test_locations.py`; add the PDF builder to `tests/conftest.py`. Run `uv add --group test fpdf2` (first use: `make_pdf`).
+Done by `docs/superpowers/plans/2026-12-12-archon-locations.md` (spec: `docs/superpowers/specs/2026-12-12-archon-locations-design.md`).
 
 **Interfaces:**
-- Produces:
-  - `@dataclass(frozen=True) class Location: book_title: str; page_start: int; page_end: int; chapter: str | None = None; section: str | None = None` with `def label(self) -> str`.
-  - `@dataclass(frozen=True) class OutlineEntry: level: int; title: str; page: int` (1-based page).
-  - `read_outline(pdf_path: Path) -> list[OutlineEntry]` via `pypdfium2.PdfDocument(...).get_toc()`; empty list on PDFs without bookmarks.
-  - `locate(book_title: str, pages: Sequence[int], headings: Sequence[str], outline: Sequence[OutlineEntry]) -> Location`.
-- Conftest produces: `make_pdf(path: Path, pages: list[str], outline: list[tuple[int, str, int]] = ()) -> Path` using fpdf2 (`outline` items are `(level, title, page_number)` written with `start_section`).
-- `locate` rule (spec "Chunk locations"): page range = min/max of `pages`. If `outline` is non-empty, chapter = last level-1 entry with `page <= page_start`, section = last level-2 entry with `page <= page_start` and at/after that chapter's page; else chapter = `headings[0]` if present, section = `headings[-1]` if `len(headings) > 1`; else both `None`.
-- `label()` format: `"{book} — {chapter} › {section}, p. {n}"` / `"pp. {a}–{b}"`, omitting missing parts. Examples: `"DDIA — Replication › Leaders and Followers, pp. 151–153"`, `"DDIA, p. 7"`.
-
-- [ ] **Step 1: Write failing tests:** `test_outline_wins_over_headings`, `test_section_resets_at_new_chapter` (a level-2 entry from chapter 1 is not reported in chapter 2), `test_headings_used_without_outline`, `test_pages_only_when_nothing_known`, `test_label_single_page`, `test_label_page_range_with_chapter_and_section` (exact strings above), `test_read_outline_from_generated_pdf` (make_pdf with two chapters and one section → three entries with the right pages), `test_read_outline_without_bookmarks_is_empty`.
-- [ ] **Step 2: Run** — FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** gate — PASS.
-- [ ] **Step 5: Commit** `feat(library): chunk locations from outline, headings or pages`.
+- Produces (`library/locations.py`): `@dataclass(frozen=True) class OutlineEntry: level: int; title: str; page: int` (level 1 a chapter, 2+ sections; page = 1-based position); `@dataclass(frozen=True) class BookStructure: outline: tuple[OutlineEntry, ...]; printed_page_numbers: tuple[str, ...]` with `printed_page_number(page: int) -> str` (position as text when out of range); `@dataclass(frozen=True) class Location: book_title: str; page_start: int; page_end: int; printed_page_start: str; printed_page_end: str; chapter: str | None = None; section: str | None = None` with `label() -> str` (e.g. `"DDIA — 5. Replication › Leaders and Followers, pp. 151–153"`); `@dataclass(frozen=True) class Bookmark: depth: int; title: str; page: int | None`; `build_outline(bookmarks: Sequence[Bookmark]) -> tuple[OutlineEntry, ...]`; `locate(book_title: str, pages: Sequence[int], headings: Sequence[str], structure: BookStructure) -> Location` (raises `ChunkWithoutPagesError`, a `ValueError`, on empty pages).
+- Produces (`library/book_structure.py`, the pypdfium2 wrapper): `read_book_structure(pdf_path: Path) -> BookStructure`.
+- Conftest produces the `make_pdf` fixture: `make_pdf(path, pages, outline=(), page_label_styles={}) -> Path` (fpdf2; outline items `(level, title, page_position)`, level 1 at the top).
 
 ---
 
@@ -216,10 +207,10 @@ Done by `docs/superpowers/plans/2026-12-11-archon-books.md` (spec: `docs/superpo
 **Files:** Create `src/archon/library/chunking.py`, `tests/library/test_chunking.py`; modify `pyproject.toml` (Import contracts: Docling).
 
 **Interfaces:**
-- Consumes: `BookFile`, `Location`, `OutlineEntry`, `read_outline`, `locate`.
-- Produces: `@dataclass(frozen=True) class Chunk: text: str; heading_path: str; location: Location` with property `contextualized_text -> str` = `f"{heading_path}\n\n{text}"`; `chunk_book(book: BookFile, tokenizer_model: str, max_tokens: int) -> list[Chunk]`; and the pure helper `build_chunk(book_title: str, text: str, headings: Sequence[str], pages: Sequence[int], outline: Sequence[OutlineEntry]) -> Chunk`.
+- Consumes: `BookFile`, `Location`, `BookStructure`, `read_book_structure`, `locate`.
+- Produces: `@dataclass(frozen=True) class Chunk: text: str; heading_path: str; location: Location` with property `contextualized_text -> str` = `f"{heading_path}\n\n{text}"`; `chunk_book(book: BookFile, tokenizer_model: str, max_tokens: int) -> list[Chunk]`; and the pure helper `build_chunk(book_title: str, text: str, headings: Sequence[str], pages: Sequence[int], structure: BookStructure) -> Chunk`.
 - `heading_path` = `" › ".join([book_title, chapter, section])` skipping missing parts (uses the *located* chapter/section, so outline titles appear when present).
-- `chunk_book`: `DocumentConverter().convert(book.path).document`; `HybridChunker(tokenizer=HuggingFaceTokenizer.from_pretrained(model_name=tokenizer_model, max_tokens=max_tokens), merge_peers=True)` (callers pass `settings.embedding_model` and `settings.chunk_max_tokens`); for each chunk take `chunk.text`, `chunk.meta.headings or []`, pages from `item.prov[*].page_no` over `chunk.meta.doc_items`; skip chunks with blank text or no pages. Read the outline once per book.
+- `chunk_book`: `DocumentConverter().convert(book.path).document`; `HybridChunker(tokenizer=HuggingFaceTokenizer.from_pretrained(model_name=tokenizer_model, max_tokens=max_tokens), merge_peers=True)` (callers pass `settings.embedding_model` and `settings.chunk_max_tokens`); for each chunk take `chunk.text`, `chunk.meta.headings or []`, pages from `item.prov[*].page_no` over `chunk.meta.doc_items`; skip chunks with blank text or no pages. Read `read_book_structure(book.path)` once per book.
 
 - [ ] **Step 1: Write failing unit tests for `build_chunk`:** `test_heading_path_uses_outline_titles`, `test_heading_path_book_only_when_unknown` (`"DDIA"`), `test_contextualized_text_prefixes_heading_path`.
 - [ ] **Step 2: Write integration test** `test_chunk_book_on_generated_pdf` (`@pytest.mark.integration`): 3-page PDF with outline → every chunk has `page_start >= 1`, chapter from outline, non-empty text.
@@ -255,7 +246,7 @@ Done by `docs/superpowers/plans/2026-12-11-archon-books.md` (spec: `docs/superpo
   - `class LibraryStore` with `__init__(self, client: QdrantClient, collection_name: str, dimension: int)`, `@classmethod connect(cls, url: str, collection_name: str, dimension: int) -> LibraryStore` (builds the `QdrantClient`, so callers never import qdrant-client), and:
     - `ensure_collection() -> None` — dense vector `"dense"` (size `dimension`, cosine), sparse vector `"bm25"` with `modifier=models.Modifier.IDF`, keyword payload index on `book_title`.
     - `indexed_books() -> dict[str, str]` — book title → fingerprint.
-    - `replace_book(book_title: str, fingerprint: str, chunks: Sequence[Chunk], vectors: Sequence[list[float]]) -> None` — delete points with that title, then upsert. Point id = `uuid5(NAMESPACE_URL, f"{fingerprint}:{index}")`; sparse vector = `models.Document(text=chunk.contextualized_text, model="Qdrant/bm25")`; payload = location fields + `heading_path`, `text`, `fingerprint`.
+    - `replace_book(book_title: str, fingerprint: str, chunks: Sequence[Chunk], vectors: Sequence[list[float]]) -> None` — delete points with that title, then upsert. Point id = `uuid5(NAMESPACE_URL, f"{fingerprint}:{index}")`; sparse vector = `models.Document(text=chunk.contextualized_text, model="Qdrant/bm25")`; payload = location fields (including `printed_page_start` and `printed_page_end`) + `heading_path`, `text`, `fingerprint`.
     - `remove_book(book_title: str) -> None`.
     - `search(question: str, question_vector: list[float], limit: int, mode: SearchMode, books: Sequence[str] | None = None) -> list[Candidate]` — `hybrid`: `query_points` with two `Prefetch` (dense, bm25 `Document(text=question, model="Qdrant/bm25")`, each `limit=limit`) and `FusionQuery(fusion=Fusion.RRF)`; `dense`: dense query only. `books` → `Filter(must=[FieldCondition(key="book_title", match=MatchAny(any=books))])`.
 - Compose: service `qdrant`, image `qdrant/qdrant:v1.20.3`, port 6333, named volume `qdrant_storage`.
@@ -410,7 +401,7 @@ Done by `docs/superpowers/plans/2026-12-11-archon-books.md` (spec: `docs/superpo
 
 **Interfaces:**
 - Produces:
-  - `class ExpectedPassage(BaseModel): book_title: str; page_start: int; page_end: int` with `matches(location: Location) -> bool` (same book and overlapping pages).
+  - `class ExpectedPassage(BaseModel): book_title: str; page_start: int; page_end: int` (page positions) with `matches(location: Location) -> bool` (same book and overlapping pages).
   - `class GoldenQuestion(BaseModel): question: str; expected_answer: str; expected_passages: list[ExpectedPassage]; covered: bool`.
   - `load_golden_set(path: Path) -> list[GoldenQuestion]` / `save_golden_set(path: Path, questions: Sequence[GoldenQuestion]) -> None` (JSONL).
   - `type Relevance = Sequence[bool]` (relevance of each retrieved item, in rank order); `hit_rate_at_k(relevance, k) -> float`, `reciprocal_rank(relevance) -> float`, `ndcg_at_k(relevance, k, relevant_count: int) -> float` (binary gains, log2 discount, ideal = `min(relevant_count, k)` ones).
@@ -426,7 +417,7 @@ Done by `docs/superpowers/plans/2026-12-11-archon-books.md` (spec: `docs/superpo
 
 **Interfaces:**
 - Consumes: `LibraryStore` (scroll stored chunks), `GoldenQuestion`, DeepEval `Synthesizer`, `OllamaModel`.
-- Produces: `sample_chunks(store: LibraryStore, per_book: int, seed: int) -> list[Chunk]` (add `LibraryStore.all_chunks() -> list[Chunk]` via `scroll`); `golden_from_draft(chunk: Chunk, question: str, expected_answer: str) -> GoldenQuestion` (expected passage = the chunk's location, `covered=True`); `main()` writes `eval/golden_set.draft.jsonl` with ~25 drafted questions (5 per book, capped) using `Synthesizer(model=OllamaModel(model=settings.judge_model, base_url=settings.ollama_base_url)).generate_goldens_from_contexts(contexts=[[c.contextualized_text] for c in chunks])`.
+- Produces: `sample_chunks(store: LibraryStore, per_book: int, seed: int) -> list[Chunk]` (add `LibraryStore.all_chunks() -> list[Chunk]` via `scroll`); `golden_from_draft(chunk: Chunk, question: str, expected_answer: str) -> GoldenQuestion` (expected passage = the chunk's location, `covered=True`; the draft file shows each passage's printed page range next to its positions); `main()` writes `eval/golden_set.draft.jsonl` with ~25 drafted questions (5 per book, capped) using `Synthesizer(model=OllamaModel(model=settings.judge_model, base_url=settings.ollama_base_url)).generate_goldens_from_contexts(contexts=[[c.contextualized_text] for c in chunks])`.
 - `eval/README.md` tells the owner: review every draft, fix questions and expected passages, add ~5 uncovered questions with `covered: false` and no passages, save as `eval/golden_set.jsonl`. The eval refuses to run on the draft file.
 
 - [ ] **Steps:** failing tests `test_sample_chunks_spreads_across_books_and_is_seeded`, `test_golden_from_draft_points_at_chunk_location`; FAIL → implement → gate PASS → commit `feat(evaluation): draft golden-set questions from the library`.

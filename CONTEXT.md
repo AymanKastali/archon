@@ -13,7 +13,9 @@ meanings. If a new concept is hard to name, settle the name here first.
 | **Fingerprint** | SHA-256 of a book's file; an unchanged fingerprint means the book is skipped on re-ingestion. | hash, checksum |
 | **Chunk** | A contiguous passage of one book, cut along the book's own structure, stored with its location. | node, split, document, segment |
 | **Heading path** | `Book › Chapter › Section` prefixed to a chunk's text before embedding and keyword indexing. | breadcrumb, context header |
-| **Location** | Where a chunk sits: book title, chapter, section, page range. | metadata (too vague) |
+| **Location** | Where a chunk sits: book title, chapter, section, and the page range as positions and as printed page numbers. | metadata (too vague) |
+| **Printed page number** | The number printed on a page, as the PDF's page labels give it; what references show. | page label |
+| **Page position** | A page's 1-based position in the file; used for ordering and matching, never shown. | page index |
 
 ## Question side (answering)
 
