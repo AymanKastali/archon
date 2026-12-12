@@ -119,7 +119,7 @@ class FakeDocling:
     documents: dict[str, DoclingDocument] = field(default_factory=dict)
     status: ConversionStatus = ConversionStatus.SUCCESS
     errors: list[SimpleNamespace] = field(default_factory=list)
-    failure: ConversionError | None = None
+    failure: Exception | None = None
     format_options: dict | None = None
 
 
@@ -189,9 +189,20 @@ def test_conversion_failure_raises_unreadable_book(
 ) -> None:
     pdf = make_pdf(tmp_path / "broken.pdf", ["a"])
     fake_docling.failure = ConversionError("bad xref")
-    with pytest.raises(UnreadableBookError, match=r"broken\.pdf") as raised:
+    with pytest.raises(UnreadableBookError, match=r"broken\.pdf.*bad xref") as raised:
         BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Broken", pdf))
     assert raised.value.__cause__ is fake_docling.failure
+
+
+def test_pipeline_failure_raises_unreadable_book_with_its_cause(
+    tmp_path: Path, make_pdf: PdfMaker, fake_docling: FakeDocling
+) -> None:
+    pdf = make_pdf(tmp_path / "tangled.pdf", ["a"])
+    pipeline_error = RuntimeError("Pipeline StandardPdfPipeline failed")
+    pipeline_error.__cause__ = ValueError("reading order has a cycle")  # as `raise ... from`
+    fake_docling.failure = pipeline_error
+    with pytest.raises(UnreadableBookError, match=r"tangled\.pdf.*reading order has a cycle"):
+        BookChunker("tokenizer", 800, "cpu").chunk_book(book_file("Tangled", pdf))
 
 
 def test_partial_conversion_raises_unreadable_book(

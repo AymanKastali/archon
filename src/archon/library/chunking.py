@@ -23,6 +23,11 @@ if TYPE_CHECKING:
     from archon.library.chunks import Chunk
     from archon.library.locations import BookStructure
 
+# Docling raises ConversionError for a file it cannot open, and RuntimeError when a pipeline
+# stage (layout, assembly, reading order) fails on the book. A RuntimeError from the machine,
+# such as running out of GPU memory, lands here too; the report then shows that reason.
+DOCLING_CONVERSION_FAILURES = (ConversionError, RuntimeError)
+
 
 class BookChunker:
     """Splits books into chunks sized for the embedder; Docling's models load once, here."""
@@ -55,14 +60,21 @@ class BookChunker:
     def _converted_document(self, book: BookFile) -> DoclingDocument:
         try:
             result = self._converter.convert(book.path)
-        except ConversionError as error:
-            message = f"{book.path.name}: Docling could not read this PDF"
+        except DOCLING_CONVERSION_FAILURES as error:
+            message = _failed_conversion_message(book, error)
             raise UnreadableBookError(message) from error
         was_read_only_in_part = result.status == ConversionStatus.PARTIAL_SUCCESS
         if was_read_only_in_part:
             message = _partial_conversion_message(book, result)
             raise UnreadableBookError(message)
         return result.document
+
+
+def _failed_conversion_message(book: BookFile, error: Exception) -> str:
+    """The unreadable-book message, carrying Docling's reason; for a failed pipeline stage that
+    reason is the RuntimeError's cause, since the RuntimeError names only the pipeline."""
+    reason = error if error.__cause__ is None else error.__cause__
+    return f"{book.path.name}: Docling could not read this PDF: {reason}"
 
 
 def _partial_conversion_message(book: BookFile, result: ConversionResult) -> str:
