@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 CHAPTER_LEVEL = 1  # level 1 entries are chapters; deeper levels (2, 3, ...) are sections
 TOP_LEVEL_DEPTH = 0  # bookmark depth of the PDF's outermost bookmarks
 PART_TITLE_PATTERN = re.compile(r"part\b", re.IGNORECASE)  # matches "Part II", not "Partitioning"
+HEADING_SEPARATOR = " › "
 
 
 def locate(
@@ -138,8 +139,13 @@ class Location:
         """The reference text, e.g. `DDIA — 5. Replication › Leaders and Followers, pp. 151–153`."""
         return f"{self._book_and_heading()}, {self._pages()}"
 
+    def heading_path(self) -> str:
+        """`Book › Chapter › Section`, leaving out the parts that are not known."""
+        known_parts = [part for part in (self.book_title, self.chapter, self.section) if part]
+        return HEADING_SEPARATOR.join(known_parts)
+
     def _book_and_heading(self) -> str:
-        heading = " › ".join(part for part in (self.chapter, self.section) if part)
+        heading = HEADING_SEPARATOR.join(part for part in (self.chapter, self.section) if part)
         if not heading:
             return self.book_title
         return f"{self.book_title} — {heading}"
