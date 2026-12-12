@@ -1,3 +1,4 @@
+import json
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -7,11 +8,12 @@ import pytest
 
 from archon import ingest
 from archon.ingest import format_report, main
-from archon.library.ingestion import IngestedBook, IngestionReport, RejectedBook
+from archon.library.ingestion import IngestedBook, IngestionReport, NotAddedBook
 from archon.library.store import CollectionMismatchError, LibraryUnreachableError
+from archon.logs import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
     from archon.library.books import BookFile
 
@@ -39,12 +41,12 @@ def test_format_report_lists_titles_under_each_heading() -> None:
         skipped=("Release It!",),
         removed=("Building Microservices",),
         without_text=(
-            RejectedBook(
+            NotAddedBook(
                 "Scanned Notes", "Scanned Notes.pdf: no text found", previous_version_kept=False
             ),
         ),
         unreadable=(
-            RejectedBook("Old Patterns", "Old Patterns.pdf: bad xref", previous_version_kept=True),
+            NotAddedBook("Old Patterns", "Old Patterns.pdf: bad xref", previous_version_kept=True),
         ),
         library_book_count=5,
     )
@@ -111,7 +113,7 @@ def test_format_report_uses_the_singular_for_one_problem() -> None:
     report = replace(
         EMPTY_REPORT,
         books_found=1,
-        unreadable=(RejectedBook("DDIA", "bad xref", previous_version_kept=False),),
+        unreadable=(NotAddedBook("DDIA", "bad xref", previous_version_kept=False),),
     )
     assert format_report(report, BOOKS_DIR).splitlines()[-1] == (
         "Finished with 1 problem: 1 book was not added."
@@ -126,6 +128,7 @@ class Parts:
     collection_error: Exception | None = None
     embedder_built: bool = False
     interrupted: bool = False
+    crash: Exception | None = None
 
 
 @pytest.fixture
@@ -163,11 +166,12 @@ def parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Parts:
         store: object,  # noqa: ARG001
         embedder: object,  # noqa: ARG001
         chunk_book: object,  # noqa: ARG001
-        report_progress: Callable[[str], None],
     ) -> IngestionReport:
-        report_progress("Reading DDIA…")
         if recorded.interrupted:
             raise KeyboardInterrupt
+        if recorded.crash is not None:
+            raise recorded.crash
+        get_logger("archon.library.ingestion").info("book_reading", title="DDIA")
         return recorded.report
 
     monkeypatch.setattr(ingest, "TextEmbedder", StubEmbedder)
@@ -183,12 +187,11 @@ def exit_status_of_main() -> int | str | None:
     return exited.value.code
 
 
-def test_main_prints_progress_and_report(parts: Parts, capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_prints_the_report(parts: Parts, capsys: pytest.CaptureFixture[str]) -> None:
     parts.report = replace(EMPTY_REPORT, books_found=1, added=(IngestedBook("DDIA", 2),))
     assert exit_status_of_main() == 0
     output = capsys.readouterr().out
-    assert output.startswith("Reading DDIA…\n")
-    assert "Ingestion report — 1 book found in" in output
+    assert output.startswith("Ingestion report — 1 book found in")
     assert output.rstrip().endswith("All books accepted.")
 
 
@@ -196,16 +199,57 @@ def test_main_exits_2_when_a_book_was_not_added(parts: Parts) -> None:
     parts.report = replace(
         EMPTY_REPORT,
         books_found=1,
-        unreadable=(RejectedBook("DDIA", "bad", previous_version_kept=False),),
+        unreadable=(NotAddedBook("DDIA", "bad", previous_version_kept=False),),
     )
     assert exit_status_of_main() == 2
 
 
+def last_line(text: str) -> str:
+    return text.rstrip("\n").splitlines()[-1]
+
+
 def assert_one_line_startup_error(capsys: pytest.CaptureFixture[str]) -> None:
     error_output = capsys.readouterr().err
-    assert error_output.startswith("archon-ingest: ")
-    assert error_output.count("\n") == 1
+    assert last_line(error_output).startswith("archon-ingest: ")
     assert "Traceback" not in error_output
+
+
+def test_main_logs_to_stderr_and_prints_only_the_report_to_stdout(
+    parts: Parts, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parts.report = replace(EMPTY_REPORT, books_found=1, added=(IngestedBook("DDIA", 2),))
+    assert exit_status_of_main() == 0
+    output = capsys.readouterr()
+    assert output.out.startswith("Ingestion report — ")
+    assert "book_reading" not in output.out
+    assert "models_loaded" in output.err
+    assert "book_reading" in output.err
+
+
+def test_main_logs_json_when_the_format_setting_says_so(
+    parts: Parts,  # noqa: ARG001
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ARCHON_LOG_FORMAT", "json")
+    assert exit_status_of_main() == 0
+    error_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    events = [json.loads(line) for line in error_lines]
+    models_loaded = next(event for event in events if event["event"] == "models_loaded")
+    assert models_loaded["device"] == "cpu"
+    assert isinstance(models_loaded["seconds"], float)
+
+
+def test_main_logs_crashed_and_exits_1_on_an_unexpected_error(
+    parts: Parts, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ARCHON_LOG_FORMAT", "json")
+    parts.crash = RuntimeError("boom")
+    assert exit_status_of_main() == 1
+    crashed = json.loads(last_line(capsys.readouterr().err))
+    assert crashed["event"] == "crashed"
+    assert crashed["level"] == "error"
+    assert isinstance(crashed["exception"], list)
 
 
 def test_main_exits_1_with_one_line_when_the_folder_is_missing(
@@ -254,9 +298,10 @@ def test_main_exits_1_with_one_line_when_interrupted(
     parts.interrupted = True
     assert exit_status_of_main() == 1
     error_output = capsys.readouterr().err
-    assert error_output == (
-        "archon-ingest: interrupted; run it again to finish, a book left unfinished is read again\n"
+    assert last_line(error_output) == (
+        "archon-ingest: interrupted; run it again to finish, a book left unfinished is read again"
     )
+    assert "Traceback" not in error_output
 
 
 def test_main_help_describes_the_command_without_ingesting(
@@ -275,3 +320,11 @@ def test_main_exits_1_on_an_unknown_argument_without_ingesting(
     assert exit_status_of_main() == 1
     assert_one_line_startup_error(capsys)
     assert parts.embedder_built is False
+
+
+def test_format_report_uses_the_singular_for_one_chunk() -> None:
+    report = replace(
+        EMPTY_REPORT, books_found=1, added=(IngestedBook("DDIA", 1),), library_book_count=1
+    )
+    assert "✓ DDIA   1 chunk" in format_report(report, BOOKS_DIR).splitlines()[3]
+    assert "1 chunks" not in format_report(report, BOOKS_DIR)

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from qdrant_client import QdrantClient, models
+from structlog.testing import capture_logs
 
 from archon.library import store as store_module
 from archon.library.chunks import Chunk
@@ -14,6 +15,7 @@ from archon.library.store import CollectionMismatchError, LibraryStore, LibraryU
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
+    from archon.settings import SearchMode
     from tests.conftest import FakeEmbedder
 
 QDRANT_URL = "http://localhost:6333"
@@ -432,3 +434,56 @@ def test_search_of_empty_collection_returns_nothing(
     store: LibraryStore, fake_embedder: FakeEmbedder
 ) -> None:
     assert store.search("Raft", fake_embedder.embed_question("Raft"), 5, "hybrid") == []
+
+
+def test_creating_the_collection_logs_it_once() -> None:
+    client = MagicMock()
+    client.collection_exists.return_value = False
+    with capture_logs() as events:
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).ensure_collection()
+    assert events == [
+        {
+            "event": "collection_created",
+            "log_level": "info",
+            "collection": "library",
+            "embedding_model": EMBEDDING_MODEL,
+            "dimension": 8,
+        }
+    ]
+
+
+def test_existing_collection_logs_nothing() -> None:
+    with capture_logs() as events:
+        LibraryStore(existing_collection(), "library", 8, EMBEDDING_MODEL).ensure_collection()
+    assert events == []
+
+
+def test_replace_book_logs_the_chunks_stored_only() -> None:
+    library_store = LibraryStore(MagicMock(), "library", 8, EMBEDDING_MODEL)
+    chunks = make_chunks("Book A", ["one", "two"])
+    with capture_logs() as events:
+        library_store.replace_book("Book A", "fp", chunks, [[0.0] * 8, [0.0] * 8])
+    assert events == [
+        {"event": "book_chunks_stored", "log_level": "debug", "title": "Book A", "chunks": 2},
+    ]
+
+
+def test_remove_book_logs_the_chunks_deleted() -> None:
+    library_store = LibraryStore(MagicMock(), "library", 8, EMBEDDING_MODEL)
+    with capture_logs() as events:
+        library_store.remove_book("Book A")
+    assert events == [{"event": "book_chunks_deleted", "log_level": "debug", "title": "Book A"}]
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "dense"])
+def test_search_logs_its_mode_candidate_count_and_time(mode: SearchMode) -> None:
+    client = MagicMock()
+    client.query_points.return_value.points = []
+    with capture_logs() as events:
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).search("Raft", [0.1] * 8, 5, mode)
+    [searched] = events
+    assert searched["event"] == "library_searched"
+    assert searched["log_level"] == "debug"
+    assert (searched["mode"], searched["candidates"]) == (mode, 0)
+    assert searched["seconds"] >= 0.0
+    assert "Raft" not in str(searched)

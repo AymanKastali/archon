@@ -23,6 +23,8 @@ DEFAULTS = [
     ("rerank_enabled", True),
     ("judge_model", "qwen3.5:9b"),
     ("api_url", "http://localhost:8000"),
+    ("log_level", "info"),
+    ("log_format", "console"),
     ("langfuse_public_key", None),
     ("langfuse_secret_key", None),
     ("langfuse_host", "http://localhost:3000"),
@@ -96,6 +98,15 @@ def test_tests_run_outside_the_repository_so_its_dotenv_file_is_never_read() -> 
 def test_unknown_search_mode_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARCHON_SEARCH_MODE", "sparse")
     with pytest.raises(ValidationError, match="search_mode"):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(("field", "value"), [("log_level", "verbose"), ("log_format", "xml")])
+def test_unknown_logging_choice_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: str
+) -> None:
+    monkeypatch.setenv(f"ARCHON_{field.upper()}", value)
+    with pytest.raises(ValidationError, match=field):
         Settings(_env_file=None)
 
 

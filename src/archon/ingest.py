@@ -9,6 +9,7 @@ from archon.library.chunking import BookChunker
 from archon.library.embedder import TextEmbedder
 from archon.library.ingestion import ingest_library
 from archon.library.store import CollectionMismatchError, LibraryStore, LibraryUnreachableError
+from archon.logs import Stopwatch, configure_logging, get_logger
 from archon.settings import get_settings
 
 if TYPE_CHECKING:
@@ -16,13 +17,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from archon.library.books import BookFile
-    from archon.library.ingestion import IngestedBook, IngestionReport, RejectedBook
+    from archon.library.ingestion import IngestedBook, IngestionReport, NotAddedBook
     from archon.settings import Settings
 
 COMMAND_NAME = "archon-ingest"  # as named in [project.scripts], pyproject.toml
 # Exit statuses: whether the run finished, and whether every book in the folder was accepted.
 EVERY_BOOK_ACCEPTED = 0
-RUN_NOT_FINISHED = 1  # a crash reaches it too: Python's status for an uncaught exception
+RUN_NOT_FINISHED = 1  # a crash, logged as `crashed`, exits with it too
 SOME_BOOKS_NOT_ADDED = 2
 # One mark per outcome: in the library, left as it was, removed, not added.
 STORED_MARK = "✓"
@@ -38,14 +39,24 @@ OCR_ADVICE = "run OCR on it, then ingest again"
 PREVIOUS_VERSION_NOTE = "The previous version is still searchable."
 INDENT = "  "
 
+_log = get_logger(__name__)
+
 
 def main() -> None:
-    """Bring the library in line with the books folder, printing progress and then the report."""
+    """Bring the library in line with the books folder, logging each step on standard error and
+    printing the report on standard output."""
     _accept_no_arguments()
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
     try:
-        exit_status = _ingest_and_report()
+        exit_status = _ingest_and_report(settings)
     except KeyboardInterrupt:
         _stop_unfinished(INTERRUPTED_MESSAGE)
+    except Exception:  # noqa: BLE001
+        # The command's last line of defence: any crash is logged as an event, in the format the
+        # settings chose, instead of a bare traceback.
+        _log.exception("crashed")
+        sys.exit(RUN_NOT_FINISHED)
     sys.exit(exit_status)
 
 
@@ -59,24 +70,22 @@ def _accept_no_arguments() -> None:
 
 
 def _stop_unfinished(message: str) -> NoReturn:
-    """One line on standard error, no traceback: the message already says what to do."""
+    """One plain line on standard error, in either log format, with no traceback: a stop the
+    command expected is a message for the person running it, not a log event, and it already
+    says what to do."""
     sys.stderr.write(f"{COMMAND_NAME}: {message}\n")
     sys.exit(RUN_NOT_FINISHED)
 
 
-def _ingest_and_report() -> int:
+def _ingest_and_report(settings: Settings) -> int:
     """Run the ingestion, print its report, and return the exit status it earns."""
-    settings = get_settings()
     books = _books_in_folder(settings.books_dir)  # before any model loads, so mistakes fail fast
-    embedder = TextEmbedder(settings.embedding_model, settings.model_device)
+    embedder, chunker = _load_models(settings)
     store = _store_with_ready_collection(settings, embedder.dimension)
-    chunker = BookChunker(
-        settings.embedding_model, settings.chunk_max_tokens, settings.model_device
-    )
-    report = ingest_library(books, store, embedder, chunker.chunk_book, _write_progress)
+    report = ingest_library(books, store, embedder, chunker.chunk_book)
     report_text = format_report(report, settings.books_dir)
     sys.stdout.write(report_text)
-    some_books_not_added = report.rejected_count > 0
+    some_books_not_added = report.not_added_count > 0
     if some_books_not_added:
         return SOME_BOOKS_NOT_ADDED
     return EVERY_BOOK_ACCEPTED
@@ -87,6 +96,18 @@ def _books_in_folder(books_dir: Path) -> list[BookFile]:
         return find_books(books_dir)
     except (OSError, DuplicateBookTitleError, EmptyBookTitleError) as error:
         _stop_unfinished(str(error))
+
+
+def _load_models(settings: Settings) -> tuple[TextEmbedder, BookChunker]:
+    """The embedder and the chunker, whose tokenizer is the embedding model's; logs how long they
+    took to load."""
+    stopwatch = Stopwatch()
+    embedder = TextEmbedder(settings.embedding_model, settings.model_device)
+    chunker = BookChunker(
+        settings.embedding_model, settings.chunk_max_tokens, settings.model_device
+    )
+    _log.info("models_loaded", device=settings.model_device, seconds=stopwatch.elapsed_seconds())
+    return embedder, chunker
 
 
 def _store_with_ready_collection(settings: Settings, dimension: int) -> LibraryStore:
@@ -101,12 +122,6 @@ def _store_with_ready_collection(settings: Settings, dimension: int) -> LibraryS
     return store
 
 
-def _write_progress(line: str) -> None:
-    """Show a step as it starts, at once, so a long run never looks stuck."""
-    sys.stdout.write(f"{line}\n")
-    sys.stdout.flush()
-
-
 def format_report(report: IngestionReport, books_dir: Path) -> str:
     """The end-of-run report: every book under the heading of what happened to it, then the
     library's size and whether every book was accepted. A heading with no books is left out."""
@@ -116,14 +131,16 @@ def format_report(report: IngestionReport, books_dir: Path) -> str:
         _ingested_section("Replaced, the file changed", report.replaced, title_width),
         _titles_section("Unchanged, skipped", SKIPPED_MARK, report.skipped),
         _titles_section("Removed, the file is gone from the folder", REMOVED_MARK, report.removed),
-        _rejected_section("Not added: no text layer", report.without_text, _ocr_advice),
-        _rejected_section("Not added: the PDF could not be read", report.unreadable, _reason),
+        _not_added_section("Not added: no text layer", report.without_text, _ocr_advice),
+        _not_added_section("Not added: the PDF could not be read", report.unreadable, _reason),
     ]
-    heading_line = f"Ingestion report — {_books_phrase(report.books_found)} found in {books_dir}"
+    books_found_phrase = _count_phrase(report.books_found, "book")
+    heading_line = f"Ingestion report — {books_found_phrase} found in {books_dir}"
     book_lines = [line for section in sections for line in section]
+    library_size_phrase = _count_phrase(report.library_book_count, "book")
     closing_lines = [
-        f"Library now holds {_books_phrase(report.library_book_count)}.",
-        _outcome_line(report.rejected_count),
+        f"Library now holds {library_size_phrase}.",
+        _outcome_line(report.not_added_count),
     ]
     report_lines = [heading_line, ""]
     if book_lines:
@@ -140,11 +157,13 @@ def _longest_title_length(books: Sequence[IngestedBook]) -> int:
 def _ingested_section(heading: str, books: Sequence[IngestedBook], title_width: int) -> list[str]:
     """Each stored book with its chunk count; titles padded to `title_width`, so the counts of
     every stored book line up in one column."""
-    book_lines = [
-        f"{INDENT}{STORED_MARK} {book.title:<{title_width}}   {book.chunk_count} chunks"
-        for book in books
-    ]
+    book_lines = [_stored_book_line(book, title_width) for book in books]
     return _section(heading, len(books), book_lines)
+
+
+def _stored_book_line(book: IngestedBook, title_width: int) -> str:
+    chunks_phrase = _count_phrase(book.chunk_count, "chunk")
+    return f"{INDENT}{STORED_MARK} {book.title:<{title_width}}   {chunks_phrase}"
 
 
 def _titles_section(heading: str, mark: str, titles: Sequence[str]) -> list[str]:
@@ -152,8 +171,8 @@ def _titles_section(heading: str, mark: str, titles: Sequence[str]) -> list[str]
     return _section(heading, len(titles), title_lines)
 
 
-def _rejected_section(
-    heading: str, books: Sequence[RejectedBook], explain: Callable[[RejectedBook], str]
+def _not_added_section(
+    heading: str, books: Sequence[NotAddedBook], explain: Callable[[NotAddedBook], str]
 ) -> list[str]:
     """Each book not added, with what `explain` says of it, and whether its old version
     remains."""
@@ -166,11 +185,11 @@ def _rejected_section(
     return _section(heading, len(books), book_lines)
 
 
-def _ocr_advice(book: RejectedBook) -> str:  # noqa: ARG001 - the heading already says why
+def _ocr_advice(book: NotAddedBook) -> str:  # noqa: ARG001 - the heading already says why
     return OCR_ADVICE
 
 
-def _reason(book: RejectedBook) -> str:
+def _reason(book: NotAddedBook) -> str:
     return book.reason
 
 
@@ -182,15 +201,17 @@ def _section(heading: str, book_count: int, book_lines: list[str]) -> list[str]:
     return [f"{heading} ({book_count})", *book_lines]
 
 
-def _books_phrase(count: int) -> str:
+def _count_phrase(count: int, noun: str) -> str:
+    """`count` and the noun, singular for one: "1 book", "612 chunks"."""
     if count == 1:
-        return "1 book"
-    return f"{count} books"
+        return f"1 {noun}"
+    return f"{count} {noun}s"
 
 
-def _outcome_line(rejected_count: int) -> str:
-    if rejected_count == 0:
+def _outcome_line(not_added_count: int) -> str:
+    if not_added_count == 0:
         return "All books accepted."
-    if rejected_count == 1:
-        return "Finished with 1 problem: 1 book was not added."
-    return f"Finished with {rejected_count} problems: {rejected_count} books were not added."
+    problems_phrase = _count_phrase(not_added_count, "problem")
+    books_phrase = _count_phrase(not_added_count, "book")
+    verb = "was" if not_added_count == 1 else "were"
+    return f"Finished with {problems_phrase}: {books_phrase} {verb} not added."

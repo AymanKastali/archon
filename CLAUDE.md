@@ -43,7 +43,7 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
 - **Settings** come from one pydantic-settings class reading `.env`;
   `.env.example` documents every key.
 - **Dependencies point down:** entry points (`api`, `ui`, `evaluation`,
-  `ingest`) → `answering` | `tracing` → `library` → `settings`, enforced by
+  `ingest`) → `answering` | `tracing` → `library` → `logs` → `settings`, enforced by
   import-linter (`[tool.importlinter]` in `pyproject.toml`). A new top-level
   module gets a layer there; fix a broken contract by moving code, not by
   loosening it. The spec's "Code architecture" holds the rest: each outside

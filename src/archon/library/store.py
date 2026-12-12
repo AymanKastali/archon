@@ -10,6 +10,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException
 
 from archon.library.chunks import Chunk
 from archon.library.locations import Location
+from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -33,6 +34,8 @@ BOOK_CHUNK_COUNT_KEY: Final = "book_chunk_count"
 UPLOAD_BATCH_SIZE = 64
 # Far above the fewer-than-10 books Archon is built for; the facet default is 10.
 MAX_BOOKS = 1000
+
+_log = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,12 @@ class LibraryStore:
             # Two models can share a vector size yet place texts differently: record which.
             metadata={EMBEDDING_MODEL_KEY: self._embedding_model},
         )
+        _log.info(
+            "collection_created",
+            collection=self._collection_name,
+            embedding_model=self._embedding_model,
+            dimension=self._dimension,
+        )
 
     def _index_book_titles(self) -> None:
         # Qdrant ignores a request for an index that exists, so this also repairs a collection
@@ -231,7 +240,7 @@ class LibraryStore:
     ) -> None:
         """Store a book's chunks in place of whatever was stored under its title."""
         _require_storable_book(book_title, chunks, vectors)
-        self.remove_book(book_title)
+        self._delete_chunks(book_title)  # not logged: storing the book is the event
         book_chunk_count = len(chunks)
         chunks_with_vectors = zip(chunks, vectors, strict=True)
         points = [
@@ -240,6 +249,7 @@ class LibraryStore:
         ]
         for batch in batched(points, UPLOAD_BATCH_SIZE, strict=False):
             self._client.upsert(self._collection_name, list(batch), wait=True)
+        _log.debug("book_chunks_stored", title=book_title, chunks=book_chunk_count)
 
     def search(
         self,
@@ -251,12 +261,19 @@ class LibraryStore:
     ) -> list[Candidate]:
         """Up to `limit` candidates, best first, from the given books, or from all books when none
         are given."""
+        stopwatch = Stopwatch()
         book_filter = _book_filter(books) if books else None
         searches_by_meaning_only = mode == "dense"
         if searches_by_meaning_only:
             points = self._dense_search(question_vector, limit, book_filter)
         else:
             points = self._hybrid_search(question, question_vector, limit, book_filter)
+        _log.debug(
+            "library_searched",
+            mode=mode,
+            candidates=len(points),
+            seconds=stopwatch.elapsed_seconds(),
+        )
         return [_candidate_from_point(point) for point in points]
 
     def _dense_search(
@@ -300,6 +317,10 @@ class LibraryStore:
 
     def remove_book(self, book_title: str) -> None:
         """Delete every chunk stored under the title; a title not stored is not an error."""
+        self._delete_chunks(book_title)
+        _log.debug("book_chunks_deleted", title=book_title)
+
+    def _delete_chunks(self, book_title: str) -> None:
         this_book = _book_filter([book_title])
         self._client.delete(
             self._collection_name,

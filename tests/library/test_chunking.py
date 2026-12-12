@@ -14,6 +14,7 @@ from docling_core.types.doc import (
     ProvenanceItem,
     Size,
 )
+from structlog.testing import capture_logs
 
 from archon.library import chunking
 from archon.library.books import BookFile, UnreadableBookError
@@ -269,3 +270,25 @@ def test_chunk_book_on_generated_pdf(tmp_path: Path, make_pdf: PdfMaker) -> None
         assert chunk.text.strip()
         assert chunk.location.chapter in {"Ch1", "Ch2"}
         assert chunk.location.printed_page_start == str(chunk.location.page_start)
+
+
+def test_chunk_book_logs_the_conversion_time_and_the_chunk_count(
+    tmp_path: Path, make_pdf: PdfMaker, fake_docling: FakeDocling
+) -> None:
+    pdf = make_pdf(tmp_path / "ddia.pdf", ["a"])
+    fake_docling.documents["ddia.pdf"] = docling_document([("text", "alpha", 1)])
+    chunker = BookChunker("tokenizer", 800, "cpu")
+    with capture_logs() as events:
+        chunker.chunk_book(book_file("DDIA", pdf))
+    events_by_name = {event["event"]: event for event in events}
+    converted = events_by_name["book_converted"]
+    assert converted["log_level"] == "debug"
+    assert converted["file"] == "ddia.pdf"
+    assert converted["seconds"] >= 0.0
+    chunked = events_by_name["book_chunked"]
+    assert chunked == {
+        "event": "book_chunked",
+        "log_level": "debug",
+        "file": "ddia.pdf",
+        "chunks": 1,
+    }

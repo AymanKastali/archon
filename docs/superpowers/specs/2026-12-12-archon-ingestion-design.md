@@ -17,7 +17,7 @@ says, book by book, what was done and what was not accepted, so the owner
 knows exactly what can be cited and what needs fixing.
 
 Done means: `uv run archon-ingest` (or `make ingest`) brings the library in
-line with the folder, prints progress while it works, ends with a full
+line with the folder, logs its progress while it works, ends with a full
 report, and its exit status says whether every book was accepted.
 
 ## Goals
@@ -25,8 +25,10 @@ report, and its exit status says whether every book was accepted.
 - `library/ingestion.py`: the run's logic (decide per book, chunk, embed,
   store, remove), with no printing of its own and no `Settings`.
 - `ingest.py`: the entry point. It reads settings, builds the parts, runs
-  ingestion and prints the report. It owns the report's wording; the
-  progress lines are `ingestion.py`'s, passed out through `report_progress`.
+  ingestion and prints the report. It owns the report's wording;
+  `ingestion.py` logs its own progress as log events (see the logging spec,
+  `2026-12-12-archon-logging-design.md`, which replaced the earlier
+  `report_progress` callback).
 - A rerun on an unchanged folder skips every book without parsing it.
 - One bad book never stops the run.
 - Every book in the folder or in the library appears in the report exactly
@@ -38,7 +40,8 @@ report, and its exit status says whether every book was accepted.
 - Parallel parsing or embedding of several books at once.
 - A dry-run mode, or asking before removing a book.
 - Watching the folder; the owner runs the command.
-- Per-book or total timings in the report.
+- Per-book or total timings in the report. They appear in the log events
+  instead.
 
 ## Owner's decisions
 
@@ -119,7 +122,7 @@ class IngestedBook:
     chunk_count: int
 
 @dataclass(frozen=True)
-class RejectedBook:
+class NotAddedBook:
     title: str
     reason: str                    # the error's message
     previous_version_kept: bool    # an older version is still in the library
@@ -131,20 +134,19 @@ class IngestionReport:
     replaced: tuple[IngestedBook, ...]
     skipped: tuple[str, ...]
     removed: tuple[str, ...]
-    without_text: tuple[RejectedBook, ...]
-    unreadable: tuple[RejectedBook, ...]
+    without_text: tuple[NotAddedBook, ...]
+    unreadable: tuple[NotAddedBook, ...]
     library_book_count: int
 
     @property
-    def rejected_count(self) -> int: ...   # len(without_text) + len(unreadable)
+    def not_added_count(self) -> int: ...   # len(without_text) + len(unreadable)
 
 def ingest_library(
     books: Sequence[BookFile],
     store: LibraryStore,
     embedder: TextEmbedder,
     chunk_book: Callable[[BookFile], list[Chunk]],
-    report_progress: Callable[[str], None],
-) -> IngestionReport: ...
+) -> IngestionReport: ...  # logs its progress; see the logging spec
 ```
 
 Departures from the plan's interface, all *my call*:
@@ -156,9 +158,9 @@ Departures from the plan's interface, all *my call*:
 - `empty` becomes `without_text` (it names the cause, as
   `BookWithoutTextError` does) and the plan's "damaged" case is
   `unreadable` (as `UnreadableBookError`).
-- `report_progress` is new. The plan had ingestion print directly; a
-  callback keeps `library/` free of output, and tests can record the lines.
-  The entry point passes a function that writes the line to standard output and flushes it (ruff's T201 keeps `print` out of `src/`).
+- Ingestion logs its progress through `archon.logs` (the logging spec
+  replaced the first version's `report_progress` callback); `library/`
+  still prints nothing.
 - `chunk` is renamed `chunk_book`, the method it receives.
 
 `src/archon/ingest.py` (layer 1):

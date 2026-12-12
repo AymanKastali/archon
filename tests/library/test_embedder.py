@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from structlog.testing import capture_logs
 
 from archon.library import embedder
 from archon.library.embedder import TextEmbedder
@@ -160,3 +161,26 @@ def test_fake_embedder_vectors_are_normalized_to_its_dimension(
 
 def test_fake_embedder_embeds_chunk_and_question_alike(fake_embedder: FakeEmbedder) -> None:
     assert fake_embedder.embed_question("Raft") == fake_embedder.embed_chunks(["Raft"])[0]
+
+
+def test_loading_the_model_logs_its_name_device_dimension_and_time(stub_model: StubModel) -> None:
+    stub_model.dimension = 1024
+    with capture_logs() as events:
+        TextEmbedder("BAAI/bge-m3", "cpu")
+    [loaded] = events
+    assert loaded["event"] == "embedding_model_loaded"
+    assert loaded["log_level"] == "debug"
+    assert (loaded["model"], loaded["device"], loaded["dimension"]) == ("BAAI/bge-m3", "cpu", 1024)
+    assert loaded["seconds"] >= 0.0
+
+
+@pytest.mark.usefixtures("stub_model")
+def test_embed_chunks_logs_the_chunk_count_and_time() -> None:
+    text_embedder = TextEmbedder("model", "cpu")
+    with capture_logs() as events:
+        text_embedder.embed_chunks(["one", "two"])
+    [embedded] = events
+    assert embedded["event"] == "chunks_embedded"
+    assert embedded["log_level"] == "debug"
+    assert embedded["chunks"] == 2
+    assert embedded["seconds"] >= 0.0

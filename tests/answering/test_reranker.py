@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from structlog.testing import capture_logs
 
 from archon.answering import reranker
 from archon.answering.reranker import Reranker
@@ -193,3 +194,30 @@ def test_bge_reranker_puts_the_answering_passage_first() -> None:
 
     assert reranked[0].chunk == leader_election.chunk
     assert all(0.0 <= candidate.score <= 1.0 for candidate in reranked)
+
+
+def test_loading_the_model_logs_its_name_device_and_time(
+    stub_cross_encoder: StubCrossEncoder,  # noqa: ARG001
+) -> None:
+    with capture_logs() as events:
+        Reranker("BAAI/bge-reranker-v2-m3", "cpu")
+    [loaded] = events
+    assert loaded["event"] == "reranker_model_loaded"
+    assert loaded["log_level"] == "debug"
+    assert (loaded["model"], loaded["device"]) == ("BAAI/bge-reranker-v2-m3", "cpu")
+    assert loaded["seconds"] >= 0.0
+
+
+def test_rerank_logs_how_many_candidates_it_kept_without_the_question(
+    stub_cross_encoder: StubCrossEncoder,  # noqa: ARG001
+) -> None:
+    candidates = [make_candidate("Raft"), make_candidate("B-trees"), make_candidate("Paxos")]
+    model = Reranker("model", "cpu")
+    with capture_logs() as events:
+        model.rerank("Who leads?", candidates, keep=2)
+    [reranked] = events
+    assert reranked["event"] == "candidates_reranked"
+    assert reranked["log_level"] == "debug"
+    assert (reranked["candidates"], reranked["kept"]) == (3, 2)
+    assert reranked["seconds"] >= 0.0
+    assert "Who leads?" not in str(reranked)
