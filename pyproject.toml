@@ -134,3 +134,9 @@ name = "Only the embedder imports sentence-transformers"
 type = "protected"
 protected_modules = ["sentence_transformers"]
 allowed_importers = ["archon.library.embedder"]
+
+[[tool.importlinter.contracts]]
+name = "Only the store imports qdrant-client"
+type = "protected"
+protected_modules = ["qdrant_client"]
+allowed_importers = ["archon.library.store"]
