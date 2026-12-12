@@ -225,24 +225,15 @@ Done by `docs/superpowers/plans/2026-12-12-archon-embedder.md` (spec: `docs/supe
 
 ### Task 6: Library store (Qdrant)
 
-**Files:** Create `src/archon/library/store.py`, `tests/library/test_store.py`, `docker-compose.yml` (Qdrant service only for now); modify `pyproject.toml` (Import contracts: qdrant-client).
+Done by `docs/superpowers/plans/2026-12-12-archon-store.md` (spec: `docs/superpowers/specs/2026-12-12-archon-store-design.md`).
 
 **Interfaces:**
-- Consumes: `Chunk` (from `chunks.py`), `Location`, `SearchMode`. The collection is sized with `TextEmbedder.dimension`; tests take vectors from the `fake_embedder` fixture.
-- Produces:
-  - `@dataclass(frozen=True) class Candidate: chunk: Chunk; score: float`.
-  - `class LibraryStore` with `__init__(self, client: QdrantClient, collection_name: str, dimension: int)`, `@classmethod connect(cls, url: str, collection_name: str, dimension: int) -> LibraryStore` (builds the `QdrantClient`, so callers never import qdrant-client), and:
-    - `ensure_collection() -> None` — dense vector `"dense"` (size `dimension`, cosine), sparse vector `"bm25"` with `modifier=models.Modifier.IDF`, keyword payload index on `book_title`.
-    - `indexed_books() -> dict[str, str]` — book title → fingerprint.
-    - `replace_book(book_title: str, fingerprint: str, chunks: Sequence[Chunk], vectors: Sequence[list[float]]) -> None` — delete points with that title, then upsert. Point id = `uuid5(NAMESPACE_URL, f"{fingerprint}:{index}")`; sparse vector = `models.Document(text=chunk.contextualized_text, model="Qdrant/bm25")`; payload = location fields (including `printed_page_start` and `printed_page_end`) + `heading_path`, `text`, `fingerprint`.
-    - `remove_book(book_title: str) -> None`.
-    - `search(question: str, question_vector: list[float], limit: int, mode: SearchMode, books: Sequence[str] | None = None) -> list[Candidate]` — `hybrid`: `query_points` with two `Prefetch` (dense, bm25 `Document(text=question, model="Qdrant/bm25")`, each `limit=limit`) and `FusionQuery(fusion=Fusion.RRF)`; `dense`: dense query only. `books` → `Filter(must=[FieldCondition(key="book_title", match=MatchAny(any=books))])`.
-- Compose: service `qdrant`, image `qdrant/qdrant:v1.20.3`, port 6333, named volume `qdrant_storage`.
-
-- [ ] **Step 1: Write integration tests** (skip when `QdrantClient(url).get_collections()` fails; use a throwaway collection name per test): `test_replace_book_then_indexed_books`, `test_replace_book_drops_old_chunks`, `test_hybrid_search_finds_exact_keyword` (a chunk containing "Raft" ranks first for "Raft leader election" even with fake vectors), `test_book_filter_limits_results`, `test_dense_mode_works`, `test_remove_book`.
-- [ ] **Step 2: Write unit test** with a mocked `QdrantClient`: `test_hybrid_search_builds_rrf_query_with_book_filter` (asserts the `query_points` call has two prefetches, RRF fusion, and the filter).
-- [ ] **Step 3: Run** — FAIL. **Step 4: Implement.** **Step 5:** `docker compose up -d qdrant`; gate + `uv run pytest -m integration --no-cov tests/library/test_store.py` — PASS.
-- [ ] **Step 6: Commit** `feat(library): Qdrant store with hybrid search`.
+- Produces (`library/store.py`, the qdrant-client wrapper): `@dataclass(frozen=True) class Candidate: chunk: Chunk; score: float` (score orders only). `class LibraryStore` with `__init__(self, client, collection_name: str, dimension: int)`, `connect(cls, url, collection_name, dimension)` (builds `QdrantClient(url=url, cloud_inference=True)`, so BM25 is computed on the server and fastembed is not needed), property `collection_name`, and:
+  - `ensure_collection()`: creates `"dense"` (cosine) + `"bm25"` (sparse, IDF) and a keyword index on `book_title`; an existing collection of another vector size raises `CollectionMismatchError` (set a new `ARCHON_COLLECTION_NAME` and re-ingest).
+  - `indexed_books() -> dict[str, str]`: title → fingerprint of **completely** stored books only (each point carries `book_chunk_count`), so an interrupted ingest is redone.
+  - `replace_book(book_title, fingerprint, chunks, vectors)`: deletes the title, then upserts in batches of 64 with `wait=True`. Raises `ValueError` for no chunks, a vector count mismatch, or chunks of another book.
+  - `remove_book(book_title)`; `search(question, question_vector, limit, mode, books=None) -> list[Candidate]`: hybrid = dense + BM25 prefetches (book filter on both) fused by RRF; dense = one dense query. `books=None` or `[]` searches all books.
+- Compose: `qdrant/qdrant:v1.20.3`, port bound to `127.0.0.1:6333`, volume `qdrant_storage`. Contract "Only the store imports qdrant-client".
 
 ---
 
