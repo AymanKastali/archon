@@ -18,8 +18,10 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pypdfium2>=5.15.2",
     "qdrant-client>=1.20.0",
+    "rich>=14.3.4",
     "sentence-transformers>=6.3.0",
     "streamlit>=1.68.0",
+    "structlog>=26.1.0",
 ]
 
 [project.scripts]
@@ -100,19 +102,20 @@ include_external_packages = true
 # names a module that does not exist yet fails, so each one is added by the plan
 # task that creates its first module (plan: "Import contracts").
 
-# Dependency direction: entry points -> answering | tracing -> library -> settings.
+# Dependency direction: entry points -> answering | tracing -> library -> logs -> settings.
 # Each line may import only from the lines below it; names on one line (split
 # by |) are independent and never import each other. Layers in parentheses are
 # optional until the module exists. Exhaustive: a new top-level module must be
 # placed here, or the check fails.
 [[tool.importlinter.contracts]]
-name = "Dependencies point down: entry points, answering | tracing, library, settings"
+name = "Dependencies point down: entry points, answering | tracing, library, logs, settings"
 type = "layers"
 containers = ["archon"]
 layers = [
     "(api) | (ui) | (evaluation) | (ingest)",
     "(answering) | (tracing)",
     "(library)",
+    "(logs)",
     "(settings)",
 ]
 exhaustive = true
@@ -159,3 +162,11 @@ name = "Only the store imports qdrant-client"
 type = "protected"
 protected_modules = ["qdrant_client"]
 allowed_importers = ["archon.library.store"]
+
+# Rich is reached only through structlog's traceback formatter, never imported directly;
+# import-linter cannot protect a module nothing imports.
+[[tool.importlinter.contracts]]
+name = "Only logs imports structlog"
+type = "protected"
+protected_modules = ["structlog"]
+allowed_importers = ["archon.logs"]

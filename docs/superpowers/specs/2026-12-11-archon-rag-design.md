@@ -75,6 +75,7 @@ checked 2026-12-11) balanced against fit.
 | UI | **Streamlit** chat (`st.chat_message`, streaming) |
 | Evaluation | **DeepEval** (faithfulness, answer relevancy, contextual precision/recall) with Ollama as judge, plus retrieval metrics hit-rate@k, MRR, nDCG@k |
 | Tracing | **Langfuse**, self-hosted via Docker Compose, LangChain callback |
+| Logging | **structlog**, Rich tracebacks; console or JSON lines on standard error |
 | Tooling | uv, ruff, ty, pytest, pydantic-settings, Docker Compose |
 
 ## How it works
@@ -184,9 +185,10 @@ Imports point down only. Modules on the same line never import each other.
 | Layer | Modules (under `src/archon/`) | May import |
 |---|---|---|
 | 1. Entry points | `api.py`, `ui.py`, `evaluation/`, `ingest.py` (`archon-ingest`) | every layer below |
-| 2. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, settings |
-| 3. Library | `library/` | settings |
-| 4. Settings | `settings.py` | nothing in Archon |
+| 2. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, logs, settings |
+| 3. Library | `library/` | logs, settings |
+| 4. Logs | `logs.py` | settings |
+| 5. Settings | `settings.py` | nothing in Archon |
 
 Inside each package imports point down too:
 
@@ -213,6 +215,7 @@ never by loosening the contract.
   | langchain-ollama | `answering/chat_model.py` |
   | langgraph | `answering/graph.py` |
   | langfuse | `tracing.py` |
+  | structlog, rich | `logs.py` |
 
   langchain-core is not wrapped: `BaseChatModel` and its messages are the
   provider-neutral interface this spec asks for, so `answering/` uses them

@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import math
 import os
 from dataclasses import replace
@@ -6,8 +7,10 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
+import structlog
 from fpdf import FPDF
 
+from archon.logs import OUTSIDE_LOGGERS_WITH_OWN_HANDLERS
 from archon.settings import get_settings
 
 if TYPE_CHECKING:
@@ -31,6 +34,23 @@ def isolated_settings_environment(
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def default_logging() -> Iterator[None]:
+    """Undo what `configure_logging` (or a test) did to structlog and the standard library's
+    loggers, so every test starts from the defaults."""
+    yield
+    structlog.reset_defaults()
+    root_logger = logging.getLogger()
+    root_logger.handlers.clear()
+    root_logger.setLevel(logging.WARNING)
+    logging.getLogger("archon").setLevel(logging.NOTSET)
+    for name in OUTSIDE_LOGGERS_WITH_OWN_HANDLERS:
+        outside_logger = logging.getLogger(name)
+        outside_logger.handlers.clear()
+        outside_logger.propagate = True
+    logging.captureWarnings(capture=False)
 
 
 class PdfMaker(Protocol):

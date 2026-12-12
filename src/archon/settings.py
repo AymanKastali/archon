@@ -15,6 +15,8 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type SearchMode = Literal["hybrid", "dense"]
+type LogLevel = Literal["debug", "info", "warning", "error"]
+type LogFormat = Literal["console", "json"]
 
 
 class Settings(BaseSettings):
@@ -50,6 +52,9 @@ class Settings(BaseSettings):
     rerank_enabled: bool = True
     judge_model: str = "qwen3.5:9b"
     api_url: str = "http://localhost:8000"
+    # The level of Archon's own log events; outside libraries never go below warnings.
+    log_level: LogLevel = "info"
+    log_format: LogFormat = "console"  # json: one object per line, for a file or a log tool
     # Langfuse's own variable names, without the ARCHON_ prefix.
     langfuse_public_key: str | None = Field(default=None, validation_alias="LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key: SecretStr | None = Field(

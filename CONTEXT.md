@@ -42,3 +42,4 @@ meanings. If a new concept is hard to name, settle the name here first.
 | **Retrieval metrics** | Hit rate@k, MRR, nDCG@k — scored without an LLM judge. | |
 | **Answer metrics** | Faithfulness, answer relevancy, contextual precision/recall — scored by DeepEval with a judge model. | |
 | **Trace** | The Langfuse record of one question's journey through the pipeline. | log |
+| **Log event** | One thing a command reports while it works: an event name plus named fields, written to standard error. | log message, print |
