@@ -95,7 +95,10 @@ checked 2026-12-11) balanced against fit.
 1. **Condense**: if there is chat history, rewrite the follow-up into a
    standalone question (one LLM call). Last N turns of history are kept.
 2. **Retrieve**: Qdrant hybrid query (dense + BM25 prefetch, RRF fusion),
-   ~50 candidates, optionally filtered to books the user selected in the UI.
+   ~20 candidates, optionally filtered to books the user selected in the UI.
+   Twenty, not more: the reranker reads each in 1–2 s on CPU (measured), so
+   this keeps an answer inside the latency budget. The evaluation measures
+   what a larger count would gain.
 3. **Rerank**: bge-reranker-v2-m3 keeps the top 5–8.
 4. **Generate**: Qwen3.5-9B receives numbered sources and writes Markdown,
    citing `[n]` after each claim drawn from source *n*.

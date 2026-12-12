@@ -107,7 +107,7 @@ allowed_importers = ["archon.library.chunking"]
 |---|---|---|
 | 3 | `pypdfium2`, `pypdfium2_raw` | `archon.library.book_structure` |
 | 4 | `docling`, `docling_core` | `archon.library.chunking` |
-| 5 (7 extends) | `sentence_transformers` | `archon.library.embedder` (+ `archon.answering.reranker`); Task 5 names it "Only the embedder imports sentence-transformers", Task 7 renames it "Only the embedder and reranker import sentence-transformers" |
+| 5 (7 extends) | `sentence_transformers` | `archon.library.embedder` (+ `archon.answering.reranker`); named "Only the embedder and reranker import sentence-transformers" (Task 7 renamed it and added the reranker; done) |
 | 6 | `qdrant_client` | `archon.library.store` |
 | 11 | `langchain_ollama` | `archon.answering.chat_model` |
 | 12 | `langgraph` | `archon.answering.graph` |
@@ -166,7 +166,7 @@ forbidden_modules = [
 | `reranker_model: str` | `ARCHON_RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` |
 | `model_device: str` | `ARCHON_MODEL_DEVICE` | `cpu` |
 | `chunk_max_tokens: int` | `ARCHON_CHUNK_MAX_TOKENS` | `800` |
-| `candidate_count: int` | `ARCHON_CANDIDATE_COUNT` | `50` |
+| `candidate_count: int` | `ARCHON_CANDIDATE_COUNT` | `20` (Task 7 lowered it from 50) |
 | `source_count: int` | `ARCHON_SOURCE_COUNT` | `6` |
 | `history_turns: int` | `ARCHON_HISTORY_TURNS` | `4` |
 | `search_mode: SearchMode` (`type SearchMode = Literal["hybrid", "dense"]`) | `ARCHON_SEARCH_MODE` | `"hybrid"` |
@@ -239,13 +239,13 @@ Done by `docs/superpowers/plans/2026-12-12-archon-store.md` (spec: `docs/superpo
 
 ### Task 7: Reranker
 
-**Files:** Create `src/archon/answering/__init__.py`, `src/archon/answering/reranker.py`, `tests/answering/test_reranker.py`; modify `pyproject.toml` (Import contracts: Task 7 layers; add `archon.answering.reranker` to the sentence-transformers contract).
+Done by `docs/superpowers/plans/2026-12-12-archon-reranker.md` (spec: `docs/superpowers/specs/2026-12-12-archon-reranker-design.md`).
 
 **Interfaces:**
-- Consumes: `Candidate`.
-- Produces: `class Reranker` with `__init__(self, model_name: str, device: str)`, `rerank(self, question: str, candidates: Sequence[Candidate], keep: int) -> list[Candidate]` — `CrossEncoder.rank(question, [c.chunk.contextualized_text …], top_k=keep)`, returns candidates in new order with the cross-encoder score. Build it as `CrossEncoder(model_name, device=device, max_length=1024)`, so a question plus a contextualized chunk (up to ~800 tokens plus its heading path) is scored whole. Conftest: `FakeReranker` (reverses order, keeps `keep`).
-
-- [ ] **Steps:** failing tests with a stub `CrossEncoder` (`test_rerank_orders_by_cross_encoder_score_and_keeps_n`, `test_rerank_empty_candidates_returns_empty` — must not call the model); FAIL → implement → gate PASS → commit `feat(answering): cross-encoder reranker`.
+- Produces (`answering/reranker.py`, the second sentence-transformers wrapper): `class Reranker` with `__init__(self, model_name: str, device: str)` (builds `CrossEncoder(model_name, device=device)` and keeps the model's own input limit, 8192 tokens for bge-reranker-v2-m3: the chunker already caps chunk length, and padding is per batch, so a smaller cap could only cut chunks short) and `rerank(self, question: str, candidates: Sequence[Candidate], keep: int) -> list[Candidate]`: `CrossEncoder.rank` on each candidate's `chunk.contextualized_text`, batch 16, results mapped back by position. It returns the top `keep`, best first, with `Candidate.score` replaced by the cross-encoder's score from 0 to 1. It always keeps the top `keep`, with no minimum score (owner's decision; the evaluation will show whether one helps). No candidates in → `[]` without calling the model.
+- Test fixture `fake_reranker` (`tests/conftest.py`): reverses the candidates, keeps `keep`, scores them best first.
+- **Measured on CPU (i7-13620H):** about 1.9 s per candidate of ~900 tokens and 0.9 s at ~450 tokens; batch size makes no difference. 50 candidates of ~900 tokens took 98 s. That is why `candidate_count` now defaults to 20 (about 20–40 s), the owner's decision.
+- Contracts: "answering: graph, prompts | assembly | services, wrappers and events, models" (layers) and "Only the embedder and reranker import sentence-transformers".
 
 ---
 
@@ -325,7 +325,7 @@ Done by `docs/superpowers/plans/2026-12-12-archon-store.md` (spec: `docs/superpo
   - `events.py`: `type Stage = Literal["condensing", "searching", "reranking", "writing"]`; Pydantic `StageEvent(stage)`, `TokenEvent(text)`, `FinalEvent(answer: Answer)`, `ErrorEvent(message)`; `type AnswerEvent = StageEvent | TokenEvent | FinalEvent | ErrorEvent`.
   - `services.py`: `@dataclass(frozen=True) class AnsweringServices: store: LibraryStore; embedder: TextEmbedder; reranker: Reranker; chat_model: BaseChatModel; settings: Settings`; `build_answering_services(settings: Settings) -> AnsweringServices` — the one place that builds the parts: `TextEmbedder(settings.embedding_model, settings.model_device)`, `LibraryStore.connect(settings.qdrant_url, settings.collection_name, embedder.dimension, settings.embedding_model)`, `Reranker(settings.reranker_model, settings.model_device)`, `build_chat_model(settings.chat_model, settings.ollama_base_url, settings.context_window_tokens)`.
   - `graph.py`: `class AnsweringState(TypedDict)` (question, history, books, standalone_question, candidates, sources, answer_text, answer); `build_answering_graph(services: AnsweringServices) -> CompiledStateGraph`; `async def stream_answer(graph, question: str, history: Sequence[ChatTurn], books: Sequence[str] | None, callbacks: Sequence[BaseCallbackHandler] = ()) -> AsyncIterator[AnswerEvent]`.
-- Nodes: `condense` (skipped — standalone = question — when history is empty; otherwise one LLM call over the last `history_turns` turns), `retrieve` (`candidate_count`, `search_mode`), `rerank` (if `rerank_enabled` keep `source_count` via reranker, else first `source_count` candidates; number sources from 1), `generate` (`chat_model.astream`, each chunk written as `TokenEvent` through `get_stream_writer()`), `assemble`. Each node first writes its `StageEvent` (assemble writes none). `stream_answer` runs `graph.astream(..., stream_mode=["custom", "values"], config={"callbacks": [...]})`, yields custom events as they arrive and a `FinalEvent` from the last state's `answer`.
+- Nodes: `condense` (skipped — standalone = question — when history is empty; otherwise one LLM call over the last `history_turns` turns), `retrieve` (`candidate_count`, `search_mode`), `rerank` (if `rerank_enabled` keep `source_count` via `reranker.rerank(standalone_question, candidates, keep=settings.source_count)`, else the first `source_count` candidates without calling the reranker; number sources from 1), `generate` (`chat_model.astream`, each chunk written as `TokenEvent` through `get_stream_writer()`), `assemble`. Each node first writes its `StageEvent` (assemble writes none). `stream_answer` runs `graph.astream(..., stream_mode=["custom", "values"], config={"callbacks": [...]})`, yields custom events as they arrive and a `FinalEvent` from the last state's `answer`.
 
 - [ ] **Step 1: Write failing tests** with fakes (`GenericFakeChatModel` from `langchain_core.language_models.fake_chat_models`, `FakeEmbedder`, `FakeReranker`, a fake store returning fixed candidates): `test_events_arrive_in_stage_order` (`searching, reranking, writing`, tokens, final — no `condensing` without history), `test_follow_up_is_condensed_first`, `test_tokens_concatenate_to_final_text`, `test_rerank_disabled_keeps_fusion_order`, `test_empty_library_yields_not_covered_answer` (store returns `[]`; Review Focus 3), `test_book_filter_reaches_store`; in `test_services.py`, `test_build_answering_services_passes_settings_to_each_part` (the four constructors monkeypatched to record their arguments).
 - [ ] **Step 2–4:** FAIL → implement → gate PASS.

@@ -42,7 +42,8 @@ class Settings(BaseSettings):
     model_device: str = "cpu"
     chunk_max_tokens: PositiveInt = 800
     # candidate_count stays above source_count: a field validator sees only earlier fields.
-    candidate_count: PositiveInt = 50
+    # The reranker reads each candidate in 1-2 s on CPU; 20 keep answers within the latency budget.
+    candidate_count: PositiveInt = 20
     source_count: PositiveInt = 6
     history_turns: NonNegativeInt = 4
     search_mode: SearchMode = "hybrid"

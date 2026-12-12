@@ -70,7 +70,7 @@ Langfuse itself documents, without the prefix.
 | `reranker_model: str` | `ARCHON_RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` | Reranker |
 | `model_device: str` | `ARCHON_MODEL_DEVICE` | `cpu` | Embedder and reranker device; CPU because Qwen fills the 8 GB GPU |
 | `chunk_max_tokens: PositiveInt` | `ARCHON_CHUNK_MAX_TOKENS` | `800` | Chunking (top of the 400–800 range) |
-| `candidate_count: PositiveInt` | `ARCHON_CANDIDATE_COUNT` | `50` | Candidates retrieved before reranking |
+| `candidate_count: PositiveInt` | `ARCHON_CANDIDATE_COUNT` | `20` | Candidates retrieved before reranking (was 50; lowered by the reranker task, which measured 1–2 s per candidate on CPU) |
 | `source_count: PositiveInt` | `ARCHON_SOURCE_COUNT` | `6` | Sources kept after reranking and shown to the model |
 | `history_turns: NonNegativeInt` | `ARCHON_HISTORY_TURNS` | `4` | Chat turns used to condense a follow-up; `0` turns condensing off |
 | `search_mode: SearchMode` | `ARCHON_SEARCH_MODE` | `"hybrid"` | Ablation switch; `type SearchMode = Literal["hybrid", "dense"]` |
