@@ -5,6 +5,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from archon.library.text import collapse_whitespace
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -20,7 +22,8 @@ def find_books(books_dir: Path) -> list[BookFile]:
         BookFile(title=title, path=path, fingerprint=fingerprint(path))
         for path, title in title_by_path.items()
     ]
-    return sorted(books, key=lambda book: book.title.casefold())
+    books_by_title = sorted(books, key=lambda book: _title_key(book.title))
+    return books_by_title
 
 
 def _require_books_folder(books_dir: Path) -> None:
@@ -38,12 +41,15 @@ def _book_paths(books_dir: Path) -> list[Path]:
 
 
 def _is_book_file(entry: Path) -> bool:
+    is_pdf = entry.suffix.lower() == BOOK_SUFFIX
     is_hidden = entry.name.startswith(".")
-    if entry.suffix.lower() != BOOK_SUFFIX or is_hidden:
+    if is_hidden or not is_pdf:
         return False
     # A broken symlink is kept, so hashing it fails loudly instead of the book silently
     # vanishing from the library. Pipes and devices are dropped: opening a pipe blocks.
-    return entry.is_file() or _is_broken_symlink(entry)
+    is_regular_file = entry.is_file()
+    is_broken_symlink = _is_broken_symlink(entry)
+    return is_regular_file or is_broken_symlink
 
 
 def _is_broken_symlink(entry: Path) -> bool:
@@ -55,7 +61,7 @@ def book_title(path: Path) -> str:
     # NFC, because macOS and some sync tools store the same name decomposed (NFD).
     stem = unicodedata.normalize("NFC", path.stem)
     spaced_stem = stem.replace("_", " ").replace("-", " ")
-    title = " ".join(spaced_stem.split())  # collapse and trim whitespace
+    title = collapse_whitespace(spaced_stem)
     if not title:
         message = f"{path.name}: the file name leaves no book title; rename the file"
         raise EmptyBookTitleError(message)
@@ -66,8 +72,9 @@ def _reject_title_collisions(title_by_path: dict[Path, str]) -> None:
     # Titles differing only in case also collide, so citations stay unambiguous.
     first_path_by_title: dict[str, Path] = {}
     for path, title in title_by_path.items():
-        title_key = title.casefold()
-        if title_key in first_path_by_title:
+        title_key = _title_key(title)
+        is_title_taken = title_key in first_path_by_title
+        if is_title_taken:
             first_path = first_path_by_title[title_key]
             message = (
                 f"Two files give the book title {title!r}: {first_path.name} and {path.name}; "
@@ -77,10 +84,16 @@ def _reject_title_collisions(title_by_path: dict[Path, str]) -> None:
         first_path_by_title[title_key] = path
 
 
+def _title_key(title: str) -> str:
+    """What two titles are compared by: titles differing only in case are the same book."""
+    return title.casefold()
+
+
 def fingerprint(path: Path) -> str:
     """SHA-256 of the file's content only, never holding the whole file in memory."""
     with path.open("rb") as pdf_file:
-        return hashlib.file_digest(pdf_file, "sha256").hexdigest()
+        digest = hashlib.file_digest(pdf_file, "sha256")
+    return digest.hexdigest()
 
 
 class BooksFolderNotFoundError(FileNotFoundError):

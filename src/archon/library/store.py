@@ -38,7 +38,9 @@ class Candidate:
     """A chunk found by search, scored by the last stage that ordered it."""
 
     chunk: Chunk
-    score: float  # higher is better; comparable only within one search or one rerank
+    # Higher is better. From search: RRF (hybrid) or cosine (dense); after reranking: the
+    # cross-encoder's score from 0 to 1. Compare scores only within one stage of one question.
+    score: float
 
 
 class LibraryStore:
@@ -68,47 +70,38 @@ class LibraryStore:
     def ensure_collection(self) -> None:
         """Create the collection if it is missing, or check that an existing one was built by
         Archon for this embedding model; either way make sure book titles are indexed."""
-        if not self._client.collection_exists(self._collection_name):
-            self._create_collection()
-        else:
+        collection_exists = self._client.collection_exists(self._collection_name)
+        if collection_exists:
             self._require_matching_collection()
+        else:
+            self._create_collection()
         self._index_book_titles()
-
-    def _create_collection(self) -> None:
-        self._client.create_collection(
-            self._collection_name,
-            vectors_config={
-                DENSE_VECTOR: models.VectorParams(
-                    size=self._dimension, distance=models.Distance.COSINE
-                )
-            },
-            sparse_vectors_config={
-                KEYWORD_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
-            },
-            # Two models can share a vector size yet place texts differently: record which.
-            metadata={EMBEDDING_MODEL_KEY: self._embedding_model},
-        )
 
     def _require_matching_collection(self) -> None:
         config = self._client.get_collection(self._collection_name).config
+        collection_metadata = config.metadata or {}  # None when the collection records none
         self._require_matching_dense_vectors(config.params.vectors)
         self._require_keyword_vectors(config.params.sparse_vectors)
-        self._require_matching_embedding_model(config.metadata or {})
+        self._require_matching_embedding_model(collection_metadata)
 
     def _require_matching_dense_vectors(
         self, vectors: models.VectorParams | dict[str, models.VectorParams] | None
     ) -> None:
-        if not isinstance(vectors, dict) or DENSE_VECTOR not in vectors:
+        # A collection with one unnamed vector stores it bare, not in a dict of named vectors.
+        named_vectors = vectors if isinstance(vectors, dict) else {}
+        dense = named_vectors.get(DENSE_VECTOR)
+        if dense is None:
             self._reject_missing_vector(DENSE_VECTOR)
-        dense = vectors[DENSE_VECTOR]
-        if dense.size != self._dimension:
+        matches_embedding_dimension = dense.size == self._dimension
+        if not matches_embedding_dimension:
             message = (
                 f"Collection {self._collection_name!r} holds vectors of size {dense.size}, "
                 f"but the embedding model makes vectors of size {self._dimension}. "
                 f"{RENAME_COLLECTION_ADVICE}"
             )
             raise CollectionMismatchError(message)
-        if dense.distance != models.Distance.COSINE:
+        compares_by_cosine = dense.distance == models.Distance.COSINE
+        if not compares_by_cosine:
             message = (
                 f"Collection {self._collection_name!r} compares vectors by {dense.distance.value} "
                 f"distance, not {models.Distance.COSINE.value}. {RENAME_COLLECTION_ADVICE}"
@@ -118,9 +111,12 @@ class LibraryStore:
     def _require_keyword_vectors(
         self, sparse_vectors: dict[str, models.SparseVectorParams] | None
     ) -> None:
-        if not sparse_vectors or KEYWORD_VECTOR not in sparse_vectors:
+        keyword_vectors = sparse_vectors or {}  # None when the collection has no sparse vectors
+        keyword = keyword_vectors.get(KEYWORD_VECTOR)
+        if keyword is None:
             self._reject_missing_vector(KEYWORD_VECTOR)
-        if sparse_vectors[KEYWORD_VECTOR].modifier != models.Modifier.IDF:
+        weighs_rare_words_higher = keyword.modifier == models.Modifier.IDF
+        if not weighs_rare_words_higher:
             # Without inverse document frequency, common words would weigh as much as rare ones.
             message = (
                 f"Collection {self._collection_name!r} scores {KEYWORD_VECTOR!r} keywords without "
@@ -143,12 +139,26 @@ class LibraryStore:
                 f"hold vectors from another model. {RENAME_COLLECTION_ADVICE}"
             )
             raise CollectionMismatchError(message)
-        if stored_model != self._embedding_model:
+        was_built_with_another_model = stored_model != self._embedding_model
+        if was_built_with_another_model:
             message = (
                 f"Collection {self._collection_name!r} was built with embedding model "
                 f"{stored_model!r}, not {self._embedding_model!r}. {RENAME_COLLECTION_ADVICE}"
             )
             raise CollectionMismatchError(message)
+
+    def _create_collection(self) -> None:
+        dense_vector_config = models.VectorParams(
+            size=self._dimension, distance=models.Distance.COSINE
+        )
+        keyword_vector_config = models.SparseVectorParams(modifier=models.Modifier.IDF)
+        self._client.create_collection(
+            self._collection_name,
+            vectors_config={DENSE_VECTOR: dense_vector_config},
+            sparse_vectors_config={KEYWORD_VECTOR: keyword_vector_config},
+            # Two models can share a vector size yet place texts differently: record which.
+            metadata={EMBEDDING_MODEL_KEY: self._embedding_model},
+        )
 
     def _index_book_titles(self) -> None:
         # Qdrant ignores a request for an index that exists, so this also repairs a collection
@@ -164,25 +174,33 @@ class LibraryStore:
         )
         fingerprints_by_title: dict[str, str] = {}
         # An exact facet still lists a removed book's title, with a count of 0.
-        stored_books = [hit for hit in facet.hits if hit.count > 0]
-        for hit in stored_books:
-            book_title = str(hit.value)
+        stored_books = [title_count for title_count in facet.hits if title_count.count > 0]
+        for title_count in stored_books:
+            book_title = str(title_count.value)
             book_record = self._book_record(book_title)
-            if book_record is not None and hit.count == book_record[BOOK_CHUNK_COUNT_KEY]:
-                fingerprints_by_title[book_title] = book_record[FINGERPRINT_KEY]
+            if book_record is None:
+                continue
+            stored_chunk_count = title_count.count
+            has_all_its_chunks = stored_chunk_count == book_record[BOOK_CHUNK_COUNT_KEY]
+            if not has_all_its_chunks:
+                continue
+            fingerprints_by_title[book_title] = book_record[FINGERPRINT_KEY]
         return fingerprints_by_title
 
     def _book_record(self, book_title: str) -> _BookRecord | None:
         """Fingerprint and chunk count, as stored on one of the book's points."""
+        this_book = _book_filter([book_title])
         points, _ = self._client.scroll(
             self._collection_name,
-            scroll_filter=_book_filter([book_title]),
+            scroll_filter=this_book,
             limit=1,
             with_payload=[FINGERPRINT_KEY, BOOK_CHUNK_COUNT_KEY],
         )
         if not points:
             return None  # removed since the facet was counted, e.g. by a concurrent re-ingest
-        return cast("_BookRecord", points[0].payload)  # asked for exactly these two keys
+        first_point = points[0]
+        book_record = cast("_BookRecord", first_point.payload)  # asked for exactly these two keys
+        return book_record
 
     def replace_book(
         self,
@@ -194,9 +212,11 @@ class LibraryStore:
         """Store a book's chunks in place of whatever was stored under its title."""
         _require_storable_book(book_title, chunks, vectors)
         self.remove_book(book_title)
+        book_chunk_count = len(chunks)
+        chunks_with_vectors = zip(chunks, vectors, strict=True)
         points = [
-            _point(fingerprint, index, chunk, vector, len(chunks))
-            for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
+            _point(fingerprint, index, chunk, vector, book_chunk_count)
+            for index, (chunk, vector) in enumerate(chunks_with_vectors)
         ]
         for batch in batched(points, UPLOAD_BATCH_SIZE, strict=False):
             self._client.upsert(self._collection_name, list(batch), wait=True)
@@ -212,7 +232,8 @@ class LibraryStore:
         """Up to `limit` candidates, best first, from the given books, or from all books when none
         are given."""
         book_filter = _book_filter(books) if books else None
-        if mode == "dense":
+        searches_by_meaning_only = mode == "dense"
+        if searches_by_meaning_only:
             points = self._dense_search(question_vector, limit, book_filter)
         else:
             points = self._hybrid_search(question, question_vector, limit, book_filter)
@@ -241,8 +262,9 @@ class LibraryStore:
         by_meaning = models.Prefetch(
             query=question_vector, using=DENSE_VECTOR, filter=book_filter, limit=limit
         )
+        question_keywords = models.Document(text=question, model=KEYWORD_MODEL)
         by_keywords = models.Prefetch(
-            query=models.Document(text=question, model=KEYWORD_MODEL),
+            query=question_keywords,
             using=KEYWORD_VECTOR,
             filter=book_filter,
             limit=limit,
@@ -258,19 +280,18 @@ class LibraryStore:
 
     def remove_book(self, book_title: str) -> None:
         """Delete every chunk stored under the title; a title not stored is not an error."""
+        this_book = _book_filter([book_title])
         self._client.delete(
             self._collection_name,
-            points_selector=models.FilterSelector(filter=_book_filter([book_title])),
+            points_selector=models.FilterSelector(filter=this_book),
             wait=True,
         )
 
 
 def _book_filter(book_titles: Sequence[str]) -> models.Filter:
-    return models.Filter(
-        must=[
-            models.FieldCondition(key=BOOK_TITLE_KEY, match=models.MatchAny(any=list(book_titles)))
-        ]
-    )
+    matches_any_title = models.MatchAny(any=list(book_titles))
+    title_condition = models.FieldCondition(key=BOOK_TITLE_KEY, match=matches_any_title)
+    return models.Filter(must=[title_condition])
 
 
 def _require_storable_book(
@@ -279,33 +300,39 @@ def _require_storable_book(
     if not chunks:
         message = f"{book_title}: no chunks to store; a book without text cannot be indexed"
         raise ValueError(message)
-    other_titles = {chunk.location.book_title for chunk in chunks} - {book_title}
+    chunk_titles = {chunk.location.book_title for chunk in chunks}
+    other_titles = chunk_titles - {book_title}
     if other_titles:
         # Deleting under one title and storing under another would orphan the stored chunks.
         message = f"{book_title}: given chunks of {sorted(other_titles)}"
         raise ValueError(message)
-    if len(chunks) != len(vectors):
-        message = f"{book_title}: {len(chunks)} chunks but {len(vectors)} vectors"
+    chunk_count = len(chunks)
+    vector_count = len(vectors)
+    has_a_vector_per_chunk = chunk_count == vector_count
+    if not has_a_vector_per_chunk:
+        message = f"{book_title}: {chunk_count} chunks but {vector_count} vectors"
         raise ValueError(message)
 
 
 def _point(
     fingerprint: str, index: int, chunk: Chunk, vector: list[float], book_chunk_count: int
 ) -> models.PointStruct:
+    point_id = _point_id(chunk.location.book_title, fingerprint, index)
+    keyword_document = models.Document(text=chunk.contextualized_text, model=KEYWORD_MODEL)
+    payload = _payload(chunk, fingerprint, book_chunk_count)
     return models.PointStruct(
-        id=_point_id(chunk.location.book_title, fingerprint, index),
-        vector={
-            DENSE_VECTOR: vector,
-            KEYWORD_VECTOR: models.Document(text=chunk.contextualized_text, model=KEYWORD_MODEL),
-        },
-        payload=_payload(chunk, fingerprint, book_chunk_count),
+        id=point_id,
+        vector={DENSE_VECTOR: vector, KEYWORD_VECTOR: keyword_document},
+        payload=payload,
     )
 
 
 def _point_id(book_title: str, fingerprint: str, index: int) -> str:
     # Ids depend only on title, fingerprint and position, so a repeated upload overwrites;
     # including the title keeps one file stored under two titles as two books.
-    return str(uuid5(NAMESPACE_URL, f"{book_title}:{fingerprint}:{index}"))
+    point_key = f"{book_title}:{fingerprint}:{index}"
+    point_uuid = uuid5(NAMESPACE_URL, point_key)
+    return str(point_uuid)
 
 
 def _payload(chunk: Chunk, fingerprint: str, book_chunk_count: int) -> _StoredChunk:
@@ -330,7 +357,8 @@ def _candidate_from_point(point: models.ScoredPoint) -> Candidate:
         message = f"Point {point.id} came back from Qdrant without its payload"
         raise ValueError(message)
     stored = cast("_StoredChunk", point.payload)  # every point is written by `_payload`
-    return Candidate(chunk=_chunk_from_payload(stored), score=point.score)
+    chunk = _chunk_from_payload(stored)
+    return Candidate(chunk=chunk, score=point.score)
 
 
 def _chunk_from_payload(stored: _StoredChunk) -> Chunk:

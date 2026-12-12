@@ -6,6 +6,8 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Protocol
 
+from archon.library.text import collapse_whitespace
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -13,6 +15,7 @@ CHAPTER_LEVEL = 1  # level 1 entries are chapters; deeper levels (2, 3, ...) are
 TOP_LEVEL_DEPTH = 0  # bookmark depth of the PDF's outermost bookmarks
 PART_TITLE_PATTERN = re.compile(r"part\b", re.IGNORECASE)  # matches "Part II", not "Partitioning"
 HEADING_SEPARATOR = " › "
+BOOK_SEPARATOR = " — "  # between the book title and the heading in a reference label
 
 
 def locate(
@@ -22,7 +25,8 @@ def locate(
     if not pages:
         message = "A chunk's location needs at least one page"
         raise ChunkWithoutPagesError(message)
-    page_start, page_end = min(pages), max(pages)
+    page_start = min(pages)
+    page_end = max(pages)
     chapter, section = _chapter_and_section(page_start, headings, structure.outline)
     return Location(
         book_title=book_title,
@@ -40,37 +44,50 @@ def _chapter_and_section(
 ) -> _ChapterAndSection:
     """The chapter and deepest section open on `page`, from the outline when a chapter starts by
     then, else from the chunk's own headings."""
-    started_chapters = [chapter for chapter in _chapters_of(outline) if chapter.page <= page]
+    chapters = _chapters_of(outline)
+    started_chapters = [chapter for chapter in chapters if chapter.page <= page]
     if not started_chapters:
         return _chapter_and_section_from_headings(headings)
     chapter = _last_to_start(started_chapters)
     started_sections = [section for section in chapter.sections if section.page <= page]
-    section_title = _last_to_start(started_sections).title if started_sections else None
-    return chapter.title, section_title
+    if not started_sections:
+        return chapter.title, None
+    section = _last_to_start(started_sections)
+    return chapter.title, section.title
 
 
 def _chapters_of(outline: Sequence[OutlineEntry]) -> list[_Chapter]:
     """The outline's chapters, each with the entries between it and the next chapter."""
     chapters: list[_Chapter] = []
     for entry in outline:
-        if entry.level == CHAPTER_LEVEL:
+        is_chapter = entry.level == CHAPTER_LEVEL
+        if is_chapter:
             chapters.append(_Chapter(title=entry.title, page=entry.page, sections=[]))
-        elif chapters:  # entries before the first chapter belong to no chapter
-            chapters[-1].sections.append(entry)
+            continue
+        is_before_first_chapter = not chapters
+        if is_before_first_chapter:
+            continue  # such an entry belongs to no chapter
+        current_chapter = chapters[-1]
+        current_chapter.sections.append(entry)
     return chapters
 
 
 def _chapter_and_section_from_headings(headings: Sequence[str]) -> _ChapterAndSection:
     """The outermost heading as chapter, the innermost as section."""
-    chapter = headings[0] if headings else None
-    section = headings[-1] if len(headings) > 1 else None
+    if not headings:
+        return None, None
+    chapter = headings[0]
+    innermost_heading = headings[-1]
+    has_section_heading = len(headings) > 1
+    section = innermost_heading if has_section_heading else None
     return chapter, section
 
 
 def _last_to_start[Entry: _StartsOnPage](entries: Sequence[Entry]) -> Entry:
     """The entry starting on the highest page; on a tie, the one later in the outline."""
     # max() returns the first of equal entries, so searching from the end finds the later one.
-    return max(reversed(entries), key=lambda entry: entry.page)
+    last_to_start = max(reversed(entries), key=lambda entry: entry.page)
+    return last_to_start
 
 
 def build_outline(bookmarks: Sequence[Bookmark]) -> tuple[OutlineEntry, ...]:
@@ -80,19 +97,22 @@ def build_outline(bookmarks: Sequence[Bookmark]) -> tuple[OutlineEntry, ...]:
     group chapters, and bookmarks without a page or title. Their children move up a level.
     """
     cleaned = [_with_clean_title(bookmark) for bookmark in bookmarks]
-    root_count = sum(bookmark.depth == TOP_LEVEL_DEPTH for bookmark in cleaned)
-    has_single_root = root_count == 1
+    top_level_bookmarks = [bookmark for bookmark in cleaned if bookmark.is_top_level]
+    has_single_root = len(top_level_bookmarks) == 1
     kept_ancestor_depths: list[int] = []  # depths of the kept bookmarks enclosing the current one
     outline: list[OutlineEntry] = []
-    for bookmark, has_children in zip(cleaned, _have_children(cleaned), strict=True):
+    has_children_per_bookmark = _have_children(cleaned)
+    for bookmark, has_children in zip(cleaned, has_children_per_bookmark, strict=True):
         kept_ancestor_depths = [depth for depth in kept_ancestor_depths if depth < bookmark.depth]
         if bookmark.page is None:
             continue
-        if not _is_chapter_or_section(
+        is_chapter_or_section = _is_chapter_or_section(
             bookmark, has_children=has_children, has_single_root=has_single_root
-        ):
+        )
+        if not is_chapter_or_section:
             continue
-        level = CHAPTER_LEVEL + len(kept_ancestor_depths)
+        nesting_depth = len(kept_ancestor_depths)
+        level = CHAPTER_LEVEL + nesting_depth
         outline.append(OutlineEntry(level, bookmark.title, bookmark.page))
         kept_ancestor_depths.append(bookmark.depth)
     return tuple(outline)
@@ -100,7 +120,7 @@ def build_outline(bookmarks: Sequence[Bookmark]) -> tuple[OutlineEntry, ...]:
 
 def _with_clean_title(bookmark: Bookmark) -> Bookmark:
     """The bookmark with runs of whitespace in its title collapsed to single spaces."""
-    clean_title = " ".join(bookmark.title.split())
+    clean_title = collapse_whitespace(bookmark.title)
     return replace(bookmark, title=clean_title)
 
 
@@ -119,7 +139,7 @@ def _is_chapter_or_section(
     chapters as the single root wrapping the whole book or as a Part does."""
     if not bookmark.title:
         return False
-    is_wrapper_root = has_single_root and bookmark.depth == TOP_LEVEL_DEPTH
+    is_wrapper_root = has_single_root and bookmark.is_top_level
     is_part = PART_TITLE_PATTERN.match(bookmark.title) is not None
     groups_chapters = has_children and (is_wrapper_root or is_part)
     return not groups_chapters
@@ -141,17 +161,23 @@ class Location:
 
     def heading_path(self) -> str:
         """`Book › Chapter › Section`, leaving out the parts that are not known."""
-        known_parts = [part for part in (self.book_title, self.chapter, self.section) if part]
+        known_parts = [self.book_title, *self._known_headings()]
         return HEADING_SEPARATOR.join(known_parts)
 
     def _book_and_heading(self) -> str:
-        heading = HEADING_SEPARATOR.join(part for part in (self.chapter, self.section) if part)
-        if not heading:
+        known_headings = self._known_headings()
+        if not known_headings:
             return self.book_title
-        return f"{self.book_title} — {heading}"
+        heading = HEADING_SEPARATOR.join(known_headings)
+        return f"{self.book_title}{BOOK_SEPARATOR}{heading}"
+
+    def _known_headings(self) -> list[str]:
+        """The chapter and section, leaving out whichever is not known."""
+        return [heading for heading in (self.chapter, self.section) if heading]
 
     def _pages(self) -> str:
-        if self.printed_page_start == self.printed_page_end:
+        is_single_page = self.printed_page_start == self.printed_page_end
+        if is_single_page:
             return f"p. {self.printed_page_start}"
         return f"pp. {self.printed_page_start}–{self.printed_page_end}"
 
@@ -163,9 +189,12 @@ class BookStructure:
 
     def printed_page_number(self, page_position: int) -> str:
         """The number printed on that page; the page position itself when the book gives none."""
-        if 1 <= page_position <= len(self.printed_page_numbers):
-            return self.printed_page_numbers[page_position - 1]
-        return str(page_position)
+        page_count = len(self.printed_page_numbers)
+        is_within_book = 1 <= page_position <= page_count
+        if not is_within_book:
+            return str(page_position)
+        page_index = page_position - 1
+        return self.printed_page_numbers[page_index]
 
 
 @dataclass(frozen=True)
@@ -182,6 +211,11 @@ class Bookmark:
     depth: int  # 0 is top level
     title: str
     page: int | None  # page position; None when the bookmark points nowhere usable
+
+    @property
+    def is_top_level(self) -> bool:
+        """Whether the bookmark is one of the PDF's outermost bookmarks."""
+        return self.depth == TOP_LEVEL_DEPTH
 
 
 class ChunkWithoutPagesError(ValueError):

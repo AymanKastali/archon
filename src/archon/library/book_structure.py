@@ -18,8 +18,10 @@ NO_PAGE_INDEX = -1  # what PDFium returns for a destination without a page
 def read_book_structure(pdf_path: Path) -> BookStructure:
     """The book's chapters and sections, and the number printed on each of its pages."""
     with pypdfium2.PdfDocument(pdf_path) as document:
-        outline = build_outline(_bookmarks(document))
-        return BookStructure(outline, _printed_page_numbers(document))
+        bookmarks = _bookmarks(document)
+        outline = build_outline(bookmarks)
+        printed_page_numbers = _printed_page_numbers(document)
+        return BookStructure(outline, printed_page_numbers)
 
 
 def _bookmarks(document: PdfDocument) -> list[Bookmark]:
@@ -40,9 +42,10 @@ def _bookmark_page(document: PdfDocument, bookmark: PdfBookmark) -> int | None:
     if destination is None:
         return None
     page_index = pypdfium2_raw.FPDFDest_GetDestPageIndex(document, destination)
-    if page_index == NO_PAGE_INDEX:
+    points_at_no_page = page_index == NO_PAGE_INDEX
+    if points_at_no_page:
         return None
-    return page_index + 1
+    return _page_position(page_index)
 
 
 def _bookmark_destination(document: PdfDocument, bookmark: PdfBookmark) -> object | None:
@@ -59,7 +62,8 @@ def _action_destination(document: PdfDocument, bookmark: PdfBookmark) -> object 
     action = pypdfium2_raw.FPDFBookmark_GetAction(bookmark)
     if not action:
         return None
-    if pypdfium2_raw.FPDFAction_GetType(action) != pypdfium2_raw.PDFACTION_GOTO:
+    is_go_to_action = pypdfium2_raw.FPDFAction_GetType(action) == pypdfium2_raw.PDFACTION_GOTO
+    if not is_go_to_action:
         return None
     destination = pypdfium2_raw.FPDFAction_GetDest(document, action)
     if not destination:  # PDFium returns a null pointer when the action has no destination
@@ -67,9 +71,15 @@ def _action_destination(document: PdfDocument, bookmark: PdfBookmark) -> object 
     return destination
 
 
+def _page_position(page_index: int) -> int:
+    """The page position (from 1) of a PDFium page index (from 0)."""
+    return page_index + 1
+
+
 def _printed_page_numbers(document: PdfDocument) -> tuple[str, ...]:
     """The printed page number of each page, in page order."""
-    return tuple(_printed_page_number(document, index) for index in range(len(document)))
+    page_count = len(document)
+    return tuple(_printed_page_number(document, index) for index in range(page_count))
 
 
 def _printed_page_number(document: PdfDocument, page_index: int) -> str:
@@ -77,5 +87,5 @@ def _printed_page_number(document: PdfDocument, page_index: int) -> str:
     label = document.get_page_label(page_index)
     if label:
         return label
-    page_position = page_index + 1
+    page_position = _page_position(page_index)
     return str(page_position)

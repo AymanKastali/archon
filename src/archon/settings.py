@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     model_device: str = "cpu"
     chunk_max_tokens: PositiveInt = 800
     # candidate_count stays above source_count: a field validator sees only earlier fields.
-    # The reranker reads each candidate in 1-2 s on CPU; 20 keep answers within the latency budget.
+    # The reranker reads each candidate in 1-2 s on CPU, so 20 candidates fit the latency budget.
     candidate_count: PositiveInt = 20
     source_count: PositiveInt = 6
     history_turns: NonNegativeInt = 4
@@ -61,7 +61,10 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_key_means_no_key(cls, value: object) -> object:
         # .env.example ships the keys empty; tracing stays off until both are set.
-        return None if value == "" else value
+        is_empty_key = value == ""
+        if is_empty_key:
+            return None
+        return value
 
     # A field validator, not a model validator: a failing model validator puts every
     # raw input, the Langfuse secret included, into the error.
@@ -71,7 +74,8 @@ class Settings(BaseSettings):
         candidate_count = info.data.get("candidate_count")  # absent if it failed validation
         if candidate_count is None:
             return source_count
-        if source_count > candidate_count:
+        wants_more_sources_than_candidates = source_count > candidate_count
+        if wants_more_sources_than_candidates:
             message = (
                 f"source_count ({source_count}) cannot exceed candidate_count ({candidate_count})"
             )

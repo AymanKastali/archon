@@ -180,8 +180,9 @@ practice throughout, and said questions usually search **all books**
   (`models.Document(text=question, model="Qdrant/bm25")`, using `"bm25"`),
   each with `limit=limit`, fused by `FusionQuery(fusion=Fusion.RRF)`, final
   `limit=limit`. Qdrant's docs start prefetches at 100; here `limit` is the
-  candidate count (50 by default), which already over-fetches for a reranker
-  that keeps 6.
+  candidate count (20 by default, lowered from 50 for reranker latency), still
+  over three times the 6 sources the reranker keeps. Whether a deeper prefetch
+  than the candidate count improves recall is for the evaluation to show.
 - `dense`: one dense query, for comparing modes in evaluation (Task 14).
 - `books`: `None` or empty means all books. *(My call: an empty picker in
   the UI reads as "no filter", and searching all books is the owner's normal
