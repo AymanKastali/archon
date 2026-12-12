@@ -1,6 +1,7 @@
 import hashlib
 import math
 import os
+from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
@@ -12,6 +13,8 @@ from archon.settings import get_settings
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
+
+    from archon.library.store import Candidate
 
 SETTINGS_ENVIRONMENT_PREFIXES = ("ARCHON_", "LANGFUSE_")
 
@@ -92,3 +95,21 @@ class FakeEmbedder:
 @pytest.fixture
 def fake_embedder() -> FakeEmbedder:
     return FakeEmbedder()
+
+
+class FakeReranker:
+    """Stands in for `Reranker` so tests never load the cross-encoder: it reverses the candidates,
+    keeps `keep` of them and scores them best first, so its order differs from search's."""
+
+    def rerank(self, question: str, candidates: Sequence[Candidate], keep: int) -> list[Candidate]:
+        del question  # the fake's order does not depend on it
+        kept = list(reversed(candidates))[:keep]
+        return [
+            replace(candidate, score=1.0 - position / len(kept))
+            for position, candidate in enumerate(kept)
+        ]
+
+
+@pytest.fixture
+def fake_reranker() -> FakeReranker:
+    return FakeReranker()

@@ -13,6 +13,8 @@ from archon.library.store import Candidate
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from tests.conftest import FakeReranker
+
 
 def make_candidate(text: str, book_title: str = "DDIA", score: float = 0.0) -> Candidate:
     location = Location(
@@ -154,6 +156,18 @@ def test_rerank_keeps_all_when_fewer_than_keep(stub_cross_encoder: StubCrossEnco
 def test_rerank_empty_candidates_returns_empty(stub_cross_encoder: StubCrossEncoder) -> None:
     assert Reranker("model", "cpu").rerank("Who leads?", [], keep=6) == []
     assert stub_cross_encoder.rank_calls == []
+
+
+def test_fake_reranker_reverses_keeps_n_and_scores_best_first(fake_reranker: FakeReranker) -> None:
+    candidates = [make_candidate("A"), make_candidate("B"), make_candidate("C")]
+
+    reranked = fake_reranker.rerank("Who leads?", candidates, keep=2)
+
+    assert [candidate.chunk.text for candidate in reranked] == ["C", "B"]
+    scores = [candidate.score for candidate in reranked]
+    assert scores == sorted(scores, reverse=True)
+    assert len(set(scores)) == len(scores)
+    assert all(0.0 <= score <= 1.0 for score in scores)
 
 
 @pytest.mark.integration
