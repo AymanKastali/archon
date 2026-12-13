@@ -79,7 +79,7 @@ Langfuse itself documents, without the prefix.
 | `api_url: str` | `ARCHON_API_URL` | `http://localhost:8000` | Where the UI reaches the API |
 | `langfuse_public_key: str \| None` | `LANGFUSE_PUBLIC_KEY` | `None` | Tracing; tracing is off when either key is missing |
 | `langfuse_secret_key: SecretStr \| None` | `LANGFUSE_SECRET_KEY` | `None` | Tracing; never printed |
-| `langfuse_host: str` | `LANGFUSE_HOST` | `http://localhost:3000` | Tracing |
+| `langfuse_base_url: str` | `LANGFUSE_BASE_URL` | `http://localhost:3000` | Tracing |
 
 The integer types (`PositiveInt`, `NonNegativeInt`) are my call: they are the
 plan's `int` with a lower bound. URLs stay `str`. The libraries that use them

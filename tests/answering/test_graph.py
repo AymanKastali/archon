@@ -5,7 +5,12 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from ollama import ResponseError
 
-from archon.answering.answer import GENERAL_KNOWLEDGE_HEADING, ChatTurn, Coverage
+from archon.answering.answer import (
+    GENERAL_KNOWLEDGE_HEADING,
+    AskedQuestion,
+    ChatTurn,
+    Coverage,
+)
 from archon.answering.events import ErrorEvent, FinalEvent, StageEvent, TokenEvent
 from archon.answering.graph import build_answering_graph, stream_answer
 from archon.answering.services import AnsweringServices
@@ -122,10 +127,11 @@ async def collect(
     services: AnsweringServices,
     question: str = "How does replication work?",
     history: Sequence[ChatTurn] = (),
-    books: Sequence[str] | None = None,
+    books: tuple[str, ...] | None = None,
 ) -> list[AnswerEvent]:
     graph = build_answering_graph(services)
-    return [event async for event in stream_answer(graph, question, history, books)]
+    asked_question = AskedQuestion(question=question, history=tuple(history), books=books)
+    return [event async for event in stream_answer(graph, asked_question)]
 
 
 def stages(events: Sequence[AnswerEvent]) -> list[str]:
@@ -280,10 +286,15 @@ async def test_book_filter_reaches_store(
     store = FakeStore()
     services = make_services(fake_embedder, fake_reranker, chat_model(ANSWER_TEXT), store)
 
-    await collect(services, books=["DDIA"])
+    await collect(services, books=("DDIA",))
 
     assert store.searches == [
-        {"question": "How does replication work?", "limit": 20, "mode": "hybrid", "books": ["DDIA"]}
+        {
+            "question": "How does replication work?",
+            "limit": 20,
+            "mode": "hybrid",
+            "books": ("DDIA",),
+        }
     ]
 
 

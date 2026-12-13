@@ -4,7 +4,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from archon.answering.answer import Answer, Coverage, Reference
+from archon.answering.answer import Answer, AskedQuestion, Coverage, Reference
 from archon.answering.sources import Source
 from archon.library.chunks import Chunk
 from archon.library.locations import Location
@@ -74,3 +74,15 @@ def test_source_holds_its_number_and_chunk() -> None:
     assert (source.number, source.chunk) == (1, chunk)
     with pytest.raises(dataclasses.FrozenInstanceError):
         source.number = 2  # ty: ignore[invalid-assignment]
+
+
+def test_asked_question_rejects_empty_question() -> None:
+    with pytest.raises(ValidationError):
+        AskedQuestion(question="")
+
+
+def test_asked_question_defaults_to_no_history_and_every_book() -> None:
+    asked_question = AskedQuestion(question="What is Raft?")
+
+    assert asked_question.history == ()
+    assert asked_question.books is None

@@ -60,7 +60,9 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = Field(
         default=None, validation_alias="LANGFUSE_SECRET_KEY"
     )
-    langfuse_host: str = Field(default="http://localhost:3000", validation_alias="LANGFUSE_HOST")
+    langfuse_base_url: str = Field(
+        default="http://localhost:3000", validation_alias="LANGFUSE_BASE_URL"
+    )
 
     @field_validator("langfuse_public_key", "langfuse_secret_key", mode="before")
     @classmethod

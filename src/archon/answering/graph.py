@@ -9,7 +9,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
 # LangGraph reads AnsweringState's annotations at runtime, so the types they name are imported here.
-from archon.answering.answer import Answer, ChatTurn  # noqa: TC001
+from archon.answering.answer import Answer, AskedQuestion, ChatTurn  # noqa: TC001
 from archon.answering.assembly import assemble_answer
 from archon.answering.chat_model import chat_model_failure_message
 from archon.answering.events import ErrorEvent, FinalEvent, StageEvent, TokenEvent
@@ -49,8 +49,8 @@ class AnsweringState(TypedDict, total=False):
     """What the graph knows about one question as its nodes run."""
 
     question: str
-    history: list[ChatTurn]
-    books: list[str] | None  # None: search every book
+    history: tuple[ChatTurn, ...]
+    books: tuple[str, ...] | None  # as in AskedQuestion
     standalone_question: str
     candidates: list[Candidate]
     sources: list[Source]
@@ -73,17 +73,15 @@ def build_answering_graph(services: AnsweringServices) -> AnsweringGraph:
 
 async def stream_answer(
     graph: AnsweringGraph,
-    question: str,
-    history: Sequence[ChatTurn],
-    books: Sequence[str] | None,
+    asked_question: AskedQuestion,
     callbacks: Sequence[BaseCallbackHandler] = (),
 ) -> AsyncIterator[AnswerEvent]:
     """Stage and token events as they happen, then the final answer, or one error event in its
     place. A failure is never raised: every caller gets the same readable sentence."""
     initial_state: AnsweringState = {
-        "question": question,
-        "history": list(history),
-        "books": None if books is None else list(books),
+        "question": asked_question.question,
+        "history": asked_question.history,
+        "books": asked_question.books,
     }
     config: RunnableConfig = {"callbacks": list(callbacks), "run_name": RUN_NAME}
     final_state: AnsweringState = {}
