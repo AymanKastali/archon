@@ -13,8 +13,8 @@ from archon.answering.answer import (
     join_answer_parts,
 )
 from archon.answering.sources import Source
-from archon.library.chunks import Chunk
-from archon.library.locations import Location
+from archon.library.books.chunks import Chunk
+from archon.library.books.locations import Location
 
 
 def make_location(chapter: str | None = "5. Replication") -> Location:

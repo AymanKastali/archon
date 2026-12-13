@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from structlog.testing import capture_logs
 
-from archon.library.books import (
+from archon.library.books.files import (
     BooksFolderNotFoundError,
     DuplicateBookTitleError,
     book_title,

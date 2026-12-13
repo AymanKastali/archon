@@ -5,21 +5,20 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from structlog.testing import capture_logs
 
-from archon.library.books import BookFile, UnreadableBookError
-from archon.library.chunking import BookWithoutTextError
-from archon.library.chunks import Chunk
+from archon.library.books.chunking import BookWithoutTextError
+from archon.library.books.chunks import Chunk
+from archon.library.books.files import BookFile, UnreadableBookError
+from archon.library.books.locations import Location
 from archon.library.ingestion import (
     IngestedBook,
     IngestionReport,
     NotAddedBook,
     ingest_library,
 )
-from archon.library.locations import Location
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from archon.library.embedder import TextEmbedder
     from archon.library.store import LibraryStore
     from tests.conftest import FakeEmbedder
 
@@ -94,8 +93,10 @@ class Run:
         with capture_logs() as events:
             report = ingest_library(
                 books,
-                cast("LibraryStore", self.store),
-                cast("TextEmbedder", self.fake_embedder),
+                cast(
+                    "LibraryStore", self.store
+                ),  # the fake has no search; ingestion never searches
+                self.fake_embedder,
                 self.chunker.chunk_book,
             )
         self.events = events

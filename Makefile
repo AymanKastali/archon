@@ -52,7 +52,7 @@ ingest: ## Index the books in the books folder
 	uv run archon-ingest
 
 api: ## Serve the answering API on http://127.0.0.1:8000 (needs Qdrant and Ollama to answer)
-	uv run uvicorn archon.api:app --host 127.0.0.1 --port 8000
+	uv run uvicorn archon.entrypoints.api:app --host 127.0.0.1 --port 8000
 
 clean: ## Remove caches and coverage output
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov dist

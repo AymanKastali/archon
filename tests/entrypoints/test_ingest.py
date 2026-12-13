@@ -2,20 +2,20 @@ import json
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING
 
 import pytest
 
-from archon import ingest
-from archon.ingest import format_report, main
+from archon.entrypoints import ingest
+from archon.entrypoints.ingest import format_report, main
 from archon.library.ingestion import IngestedBook, IngestionReport, NotAddedBook
-from archon.library.store import CollectionMismatchError, LibraryUnreachableError
+from archon.library.store import IncompatibleLibraryError, LibraryUnreachableError
 from archon.logs import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from archon.library.books import BookFile
+    from archon.library.books.files import BookFile
 
 BOOKS_DIR = Path("data/books")
 
@@ -125,7 +125,7 @@ class Parts:
     """Stand-ins for what `main` builds, recording what happened to them."""
 
     report: IngestionReport = field(default=EMPTY_REPORT)
-    collection_error: Exception | None = None
+    library_error: Exception | None = None
     embedder_built: bool = False
     interrupted: bool = False
     crash: Exception | None = None
@@ -142,17 +142,14 @@ def parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Parts:
     class StubEmbedder:
         dimension = 8
 
-        def __init__(self, model_name: str, device: str) -> None:  # noqa: ARG002
-            recorded.embedder_built = True
+    def stub_build_text_embedder(_settings: object) -> StubEmbedder:
+        recorded.embedder_built = True
+        return StubEmbedder()
 
-    class StubStore:
-        @classmethod
-        def connect(cls, *_arguments: object) -> Self:
-            return cls()
-
-        def ensure_collection(self) -> None:
-            if recorded.collection_error is not None:
-                raise recorded.collection_error
+    def stub_connect_library_store(_settings: object, _embedding_dimension: int) -> object:
+        if recorded.library_error is not None:
+            raise recorded.library_error
+        return object()
 
     class StubChunker:
         def __init__(self, *_arguments: object) -> None:
@@ -174,8 +171,8 @@ def parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Parts:
         get_logger("archon.library.ingestion").info("book_reading", title="DDIA")
         return recorded.report
 
-    monkeypatch.setattr(ingest, "TextEmbedder", StubEmbedder)
-    monkeypatch.setattr(ingest, "LibraryStore", StubStore)
+    monkeypatch.setattr(ingest, "build_text_embedder", stub_build_text_embedder)
+    monkeypatch.setattr(ingest, "connect_library_store_for_ingestion", stub_connect_library_store)
     monkeypatch.setattr(ingest, "BookChunker", StubChunker)
     monkeypatch.setattr(ingest, "ingest_library", stub_ingest_library)
     return recorded
@@ -279,15 +276,15 @@ def test_main_exits_1_with_one_line_when_a_book_file_cannot_be_read(
 def test_main_exits_1_when_qdrant_is_unreachable(
     parts: Parts, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    parts.collection_error = LibraryUnreachableError("Cannot reach Qdrant at http://localhost:1")
+    parts.library_error = LibraryUnreachableError("Cannot reach Qdrant at http://localhost:1")
     assert exit_status_of_main() == 1
     assert_one_line_startup_error(capsys)
 
 
-def test_main_exits_1_when_the_collection_does_not_match(
+def test_main_exits_1_when_the_library_is_incompatible(
     parts: Parts, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    parts.collection_error = CollectionMismatchError("Collection 'library' records no model")
+    parts.library_error = IncompatibleLibraryError("Collection 'library' records no model")
     assert exit_status_of_main() == 1
     assert_one_line_startup_error(capsys)
 
