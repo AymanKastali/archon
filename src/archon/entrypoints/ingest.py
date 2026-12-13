@@ -4,11 +4,11 @@ import argparse
 import sys
 from typing import TYPE_CHECKING, NoReturn
 
-from archon.library.books import DuplicateBookTitleError, EmptyBookTitleError, find_books
-from archon.library.chunking import BookChunker
-from archon.library.embedder import TextEmbedder
+from archon.library.books.chunking import BookChunker
+from archon.library.books.files import DuplicateBookTitleError, EmptyBookTitleError, find_books
 from archon.library.ingestion import ingest_library
-from archon.library.store import CollectionMismatchError, LibraryStore, LibraryUnreachableError
+from archon.library.services import build_text_embedder, connect_library_store_for_ingestion
+from archon.library.store import IncompatibleLibraryError, LibraryUnreachableError
 from archon.logs import Stopwatch, configure_logging, get_logger
 from archon.settings import get_settings
 
@@ -16,8 +16,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from archon.library.books import BookFile
+    from archon.library.books.files import BookFile
+    from archon.library.embedder import TextEmbedder
     from archon.library.ingestion import IngestedBook, IngestionReport, NotAddedBook
+    from archon.library.store import LibraryStore
     from archon.settings import Settings
 
 COMMAND_NAME = "archon-ingest"  # as named in [project.scripts], pyproject.toml
@@ -81,7 +83,7 @@ def _ingest_and_report(settings: Settings) -> int:
     """Run the ingestion, print its report, and return the exit status it earns."""
     books = _books_in_folder(settings.books_dir)  # before any model loads, so mistakes fail fast
     embedder, chunker = _load_models(settings)
-    store = _store_with_ready_collection(settings, embedder.dimension)
+    store = _library_store_ready_for_ingestion(settings, embedder.dimension)
     report = ingest_library(books, store, embedder, chunker.chunk_book)
     report_text = format_report(report, settings.books_dir)
     sys.stdout.write(report_text)
@@ -102,7 +104,7 @@ def _load_models(settings: Settings) -> tuple[TextEmbedder, BookChunker]:
     """The embedder and the chunker, whose tokenizer is the embedding model's; logs how long they
     took to load."""
     stopwatch = Stopwatch()
-    embedder = TextEmbedder(settings.embedding_model, settings.model_device)
+    embedder = build_text_embedder(settings)
     chunker = BookChunker(
         settings.embedding_model, settings.chunk_max_tokens, settings.model_device
     )
@@ -110,16 +112,13 @@ def _load_models(settings: Settings) -> tuple[TextEmbedder, BookChunker]:
     return embedder, chunker
 
 
-def _store_with_ready_collection(settings: Settings, dimension: int) -> LibraryStore:
-    """Connect to the store, and create or check its collection."""
-    store = LibraryStore.connect(
-        settings.qdrant_url, settings.collection_name, dimension, settings.embedding_model
-    )
+def _library_store_ready_for_ingestion(
+    settings: Settings, embedding_dimension: int
+) -> LibraryStore:
     try:
-        store.ensure_collection()
-    except (LibraryUnreachableError, CollectionMismatchError) as error:
+        return connect_library_store_for_ingestion(settings, embedding_dimension)
+    except (LibraryUnreachableError, IncompatibleLibraryError) as error:
         _stop_unfinished(str(error))
-    return store
 
 
 def format_report(report: IngestionReport, books_dir: Path) -> str:

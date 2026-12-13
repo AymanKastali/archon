@@ -14,8 +14,8 @@ from archon.answering.answer import (
 from archon.answering.events import ErrorEvent, FinalEvent, StageEvent, TokenEvent
 from archon.answering.graph import build_answering_graph, stream_answer
 from archon.answering.services import AnsweringServices
-from archon.library.chunks import Chunk
-from archon.library.locations import Location
+from archon.library.books.chunks import Chunk
+from archon.library.books.locations import Location
 from archon.library.store import Candidate, LibraryUnreachableError
 from archon.settings import Settings
 

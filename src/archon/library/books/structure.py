@@ -1,12 +1,14 @@
-"""A book's structure as its PDF records it: bookmarks and printed page numbers (via pypdfium2)."""
+"""Reading a book's structure as its PDF records it: bookmarks and printed page numbers (via
+pypdfium2). The `BookStructure` it returns, and the outline built from the bookmarks, live in
+`locations`, beside the locations they are used to find."""
 
 from typing import TYPE_CHECKING
 
 import pypdfium2
 import pypdfium2_raw
 
-from archon.library.books import UnreadableBookError
-from archon.library.locations import Bookmark, BookStructure, build_outline
+from archon.library.books.files import UnreadableBookError
+from archon.library.books.locations import Bookmark, BookStructure, build_outline
 from archon.logs import get_logger
 
 if TYPE_CHECKING:

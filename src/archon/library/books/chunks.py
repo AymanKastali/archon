@@ -3,12 +3,12 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from archon.library.locations import locate
+from archon.library.books.locations import locate
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from archon.library.locations import BookStructure, Location
+    from archon.library.books.locations import BookStructure, Location
 
 
 def build_chunk(

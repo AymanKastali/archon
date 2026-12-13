@@ -45,20 +45,26 @@ src/archon/
   settings.py              Settings + get_settings()
   # Layer 4
   library/
-    books.py               BookFile, find_books(), fingerprint, UnreadableBookError
-    locations.py           OutlineEntry, BookStructure, Location, Bookmark, build_outline(), locate()
-    book_structure.py      read_book_structure() (pypdfium2 wrapper)
-    chunks.py              Chunk, build_chunk()
-    chunking.py            BookChunker, BookWithoutTextError (Docling wrapper)
-    embedder.py            TextEmbedder (sentence-transformers wrapper, bge-m3)
-    store.py               Candidate, LibraryStore, LibraryUnreachableError (qdrant-client wrapper)
+    books/                 from a PDF to located chunks
+      text.py              collapse_whitespace()
+      files.py             BookFile, find_books(), fingerprint, UnreadableBookError
+      locations.py         OutlineEntry, BookStructure, Location, Bookmark, build_outline(), locate()
+      structure.py         read_book_structure() (pypdfium2 wrapper)
+      chunks.py            Chunk, build_chunk()
+      chunking.py          BookChunker, BookWithoutTextError (Docling wrapper)
+    embedder.py            TextEmbedder (interface)
+    sentence_transformer_embedder.py  SentenceTransformerEmbedder (sentence-transformers wrapper, bge-m3)
+    store.py               Candidate, LibraryStore (interface), require_storable_book(), LibraryUnreachableError, IncompatibleLibraryError
+    qdrant_store.py        QdrantLibraryStore (qdrant-client wrapper)
     ingestion.py           IngestedBook, RejectedBook, IngestionReport, ingest_library()
+    services.py            build_text_embedder(), connect_library_store(), connect_library_store_for_ingestion()
   # Layer 3
   answering/
     answer.py              GENERAL_KNOWLEDGE_HEADING, ChatTurn, Reference, Coverage, Answer
     sources.py             Source
     events.py              StageEvent, TokenEvent, FinalEvent, ErrorEvent
-    reranker.py            Reranker (sentence-transformers wrapper, cross-encoder)
+    reranker.py            Reranker (interface)
+    cross_encoder_reranker.py  CrossEncoderReranker (sentence-transformers wrapper, cross-encoder)
     chat_model.py          build_chat_model() (langchain-ollama wrapper)
     assembly.py            assemble_answer()
     prompts.py             condense + answer prompts
@@ -70,15 +76,16 @@ src/archon/
     chat.py                Chat, ChatSummary, Exchange, ChatQuestion, NewChatTitle, shorten_to_title()
     store.py               ChatStore (interface), ChatNotFoundError, ChatStoreError
     sqlite_store.py        SqliteChatStore (sqlite3 wrapper)
-  # Layer 1: entry points, the only callers of get_settings()
-  ingest.py                main() for `archon-ingest`
-  api.py                   FastAPI app: /ask (SSE), /chats, /books, /health
-  ui.py                    Streamlit chat
-  evaluation/
-    golden_set.py          GoldenQuestion, ExpectedPassage, load/save
-    retrieval_metrics.py   hit_rate_at_k, reciprocal_rank, ndcg_at_k
-    draft.py               main() for `archon-draft-golden-set`
-    run.py                 PipelineVariant, main() for `archon-eval`
+  # Layer 1: entry points, the only callers of get_settings(); they never import each other
+  entrypoints/
+    ingest.py              main() for `archon-ingest`
+    api.py                 FastAPI app: /ask (SSE), /chats, /books, /health
+    ui.py                  Streamlit chat
+    evaluation/
+      golden_set.py        GoldenQuestion, ExpectedPassage, load/save
+      retrieval_metrics.py hit_rate_at_k, reciprocal_rank, ndcg_at_k
+      draft.py             main() for `archon-draft-golden-set`
+      run.py               PipelineVariant, main() for `archon-eval`
 tests/  mirrors src/archon/ ; tests/conftest.py holds fakes and PDF builders
 docker-compose.yml, Dockerfile, .env.example, README.md
 eval/golden_set.jsonl (owner-reviewed), eval/results.md (generated)
@@ -355,13 +362,13 @@ Done by `docs/superpowers/plans/2026-12-13-archon-prompts.md` (spec: `docs/super
 - Produces: `read_answer_events(lines: Iterable[str]) -> Iterator[AnswerEvent]` (pure SSE parser over `event:`/`data:` lines; testable) and the Streamlit script.
 - UI: sidebar multiselect of books (all by default; filter sent only when narrowed); `st.chat_message` history kept in `st.session_state`; while streaming, an `st.status` shows the current stage and a placeholder grows with tokens; on `final`, replace the streamed text with `Answer.text` (the assembled text, with citations checked), then a "References" list (`[n] label`), and a coverage badge (*covered* / *partially covered* / *not covered*); on `error`, `st.error(message)`. History sent to the API is the last `history_turns` turns.
 
-- [ ] **Steps:** failing tests `test_read_answer_events_parses_all_event_types`, `test_read_answer_events_ignores_keepalive_comments`, and an `AppTest` test `test_error_event_is_shown` (API mocked with `respx` or monkeypatched `httpx.stream`; add `respx` to the test group only if used); FAIL → implement → gate PASS → manual check: `uv run fastapi run src/archon/api.py` + `uv run streamlit run src/archon/ui.py`, ask a real question, see streaming text, references, coverage → commit `feat: Streamlit chat`.
+- [ ] **Steps:** failing tests `test_read_answer_events_parses_all_event_types`, `test_read_answer_events_ignores_keepalive_comments`, and an `AppTest` test `test_error_event_is_shown` (API mocked with `respx` or monkeypatched `httpx.stream`; add `respx` to the test group only if used); FAIL → implement → gate PASS → manual check: `uv run fastapi run src/archon/entrypoints/api.py` + `uv run streamlit run src/archon/entrypoints/ui.py`, ask a real question, see streaming text, references, coverage → commit `feat: Streamlit chat`.
 
 ---
 
 ### Task 16: Retrieval metrics and golden set
 
-**Files:** Create `src/archon/evaluation/__init__.py`, `golden_set.py`, `retrieval_metrics.py`, `tests/evaluation/test_retrieval_metrics.py`, `tests/evaluation/test_golden_set.py`.
+**Files:** Create `src/archon/entrypoints/evaluation/__init__.py`, `golden_set.py`, `retrieval_metrics.py`, `tests/entrypoints/evaluation/test_retrieval_metrics.py`, `tests/entrypoints/evaluation/test_golden_set.py`.
 
 **Interfaces:**
 - Produces:
@@ -377,7 +384,7 @@ Done by `docs/superpowers/plans/2026-12-13-archon-prompts.md` (spec: `docs/super
 
 ### Task 17: Drafting the golden set
 
-**Files:** Create `src/archon/evaluation/draft.py`, `tests/evaluation/test_draft.py`, `eval/README.md`. Modify `pyproject.toml`: `[project.scripts] archon-draft-golden-set = "archon.evaluation.draft:main"`.
+**Files:** Create `src/archon/entrypoints/evaluation/draft.py`, `tests/entrypoints/evaluation/test_draft.py`, `eval/README.md`. Modify `pyproject.toml`: `[project.scripts] archon-draft-golden-set = "archon.entrypoints.evaluation.draft:main"`.
 
 **Interfaces:**
 - Consumes: `LibraryStore` (scroll stored chunks), `GoldenQuestion`, DeepEval `Synthesizer`, `OllamaModel`.
@@ -391,7 +398,7 @@ Done by `docs/superpowers/plans/2026-12-13-archon-prompts.md` (spec: `docs/super
 
 ### Task 18: Evaluation run with ablations
 
-**Files:** Create `src/archon/evaluation/run.py`, `tests/evaluation/test_run.py`. Modify `pyproject.toml`: `[project.scripts] archon-eval = "archon.evaluation.run:main"`.
+**Files:** Create `src/archon/entrypoints/evaluation/run.py`, `tests/entrypoints/evaluation/test_run.py`. Modify `pyproject.toml`: `[project.scripts] archon-eval = "archon.entrypoints.evaluation.run:main"`.
 
 **Interfaces:**
 - Consumes: `build_answering_services`, `build_answering_graph`, `stream_answer`, `GoldenQuestion`, metrics, DeepEval metrics.
@@ -413,7 +420,7 @@ Done by `docs/superpowers/plans/2026-12-13-archon-prompts.md` (spec: `docs/super
 
 **Interfaces:**
 - Dockerfile: `python:3.14-slim` + uv (`COPY --from=ghcr.io/astral-sh/uv`), `uv sync --frozen --no-dev`, one image used by two services.
-- Compose adds `api` (`fastapi run src/archon/api.py --port 8000`) and `ui` (`streamlit run src/archon/ui.py --server.port 8501`, `ARCHON_API_URL=http://api:8000`); `api` gets `ARCHON_QDRANT_URL=http://qdrant:6333`, `ARCHON_OLLAMA_BASE_URL=http://host.docker.internal:11434` with `extra_hosts: ["host.docker.internal:host-gateway"]`, a volume for the Hugging Face cache, and `data/books` mounted read-only.
+- Compose adds `api` (`fastapi run src/archon/entrypoints/api.py --port 8000`) and `ui` (`streamlit run src/archon/entrypoints/ui.py --server.port 8501`, `ARCHON_API_URL=http://api:8000`); `api` gets `ARCHON_QDRANT_URL=http://qdrant:6333`, `ARCHON_OLLAMA_BASE_URL=http://host.docker.internal:11434` with `extra_hosts: ["host.docker.internal:host-gateway"]`, a volume for the Hugging Face cache, and `data/books` mounted read-only.
 - README: what Archon is; architecture diagram (Mermaid: ingestion and answering flows); stack table with one-line "why" per tool; quick start (`ollama pull qwen3.5:9b`, `cp .env.example .env`, `docker compose up -d`, `uv run archon-ingest`, open `http://localhost:8501`); evaluation section embedding `eval/results.md`; design notes (references from locations, general-knowledge section, GPU budget); link to the spec.
 
 - [ ] **Steps:** `docker compose build` succeeds; `docker compose up -d` → `curl localhost:8000/health` returns `{"status":"ok"}` and the UI answers a question end to end; gate PASS → commit `chore: containers and README`.

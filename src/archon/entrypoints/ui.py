@@ -1,5 +1,6 @@
 """The chat page: ask in a saved chat, watch the answer being written, read its references and
-coverage, and open, rename or delete past chats. Run with `streamlit run src/archon/ui.py`.
+coverage, and open, rename or delete past chats. Run with
+`streamlit run src/archon/entrypoints/ui.py`.
 
 It talks to the API over HTTP only, so it never loads the models, Qdrant or the database."""
 

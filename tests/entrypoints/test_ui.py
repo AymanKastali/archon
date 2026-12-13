@@ -7,11 +7,11 @@ import pytest
 import respx
 from streamlit.testing.v1 import AppTest
 
-from archon import ui
 from archon.answering.answer import Answer, Coverage, Reference
 from archon.answering.events import ErrorEvent, FinalEvent, StageEvent, TokenEvent
-from archon.library.locations import Location
-from archon.ui import read_answer_events
+from archon.entrypoints import ui
+from archon.entrypoints.ui import read_answer_events
+from archon.library.books.locations import Location
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

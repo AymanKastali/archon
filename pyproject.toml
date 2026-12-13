@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.scripts]
-archon-ingest = "archon.ingest:main"
+archon-ingest = "archon.entrypoints.ingest:main"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
@@ -117,7 +117,7 @@ name = "Dependencies point down: entry points, chats, answering | tracing, libra
 type = "layers"
 containers = ["archon"]
 layers = [
-    "(api) | (ui) | (evaluation) | (ingest)",
+    "entrypoints",
     "(chats)",
     "(answering) | (tracing)",
     "(library)",
@@ -126,12 +126,41 @@ layers = [
 ]
 exhaustive = true
 
-# Inside library/: each line may import only from the lines below it.
+# Inside entrypoints/: each entry point stands alone (the UI reaches the API over HTTP only); a
+# new one, e.g. evaluation, joins the list.
 [[tool.importlinter.contracts]]
-name = "library: ingestion, store, chunking | embedder, book structure | chunks, locations, books, text"
+name = "entrypoints: api, ui and ingest never import each other"
+type = "independence"
+modules = [
+    "archon.entrypoints.api", "archon.entrypoints.ui", "archon.entrypoints.ingest",
+]
+
+# Inside library/: each line may import only from the lines below it. Services builds the
+# implementations; ingestion shares their line, so it sees only the interfaces. Another database or
+# model library joins that line.
+[[tool.importlinter.contracts]]
+name = "library: services, ingestion | implementations, store | embedder interfaces, books"
 type = "layers"
 containers = ["archon.library"]
-layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)", "(text)"]
+layers = [
+    "(services)",
+    "(ingestion) | (qdrant_store) | (sentence_transformer_embedder)",
+    "(store) | (embedder)",
+    "(books)",
+]
+
+# Inside library/books/: from a PDF to chunks that know where they sit in their book.
+[[tool.importlinter.contracts]]
+name = "library.books: chunking, structure | chunks, locations, files, text"
+type = "layers"
+containers = ["archon.library.books"]
+layers = [
+    "(chunking)",
+    "(structure) | (chunks)",
+    "(locations)",
+    "(files)",
+    "(text)",
+]
 
 # Inside chats/: each store implementation sits above the interface, which sits above the models.
 # A new implementation (another database) joins the top line, e.g. "(sqlite_store) | (postgres_store)",
@@ -144,39 +173,58 @@ layers = ["(sqlite_store)", "(store)", "(chat)"]
 
 # Inside answering/: each line may import only from the lines below it.
 [[tool.importlinter.contracts]]
-name = "answering: graph, prompts | assembly | services, wrappers and events, models"
+name = "answering: graph, prompts | assembly | services, cross-encoder reranker, reranker | chat model | events, answer | sources"
 type = "layers"
 containers = ["archon.answering"]
 layers = [
     "(graph)",
     "(prompts) | (assembly) | (services)",
+    "(cross_encoder_reranker)",
     "(reranker) | (chat_model) | (events)",
     "(answer) | (sources)",
 ]
 
+# Code that uses a library store, embedder, reranker or chat store names only its interface; the
+# builders (library.services, answering.services, and the API for the chat store) pick the
+# implementation. A new implementation joins this list.
 [[tool.importlinter.contracts]]
-name = "Only book_structure imports pypdfium2"
+name = "Only the builders import the store, embedder, reranker and chat store implementations"
+type = "protected"
+protected_modules = [
+    "archon.library.qdrant_store",
+    "archon.library.sentence_transformer_embedder",
+    "archon.answering.cross_encoder_reranker",
+    "archon.chats.sqlite_store",
+]
+allowed_importers = [
+    "archon.library.services", "archon.answering.services", "archon.entrypoints.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only the book structure reader imports pypdfium2"
 type = "protected"
 protected_modules = ["pypdfium2", "pypdfium2_raw"]
-allowed_importers = ["archon.library.book_structure"]
+allowed_importers = ["archon.library.books.structure"]
 
 [[tool.importlinter.contracts]]
-name = "Only chunking imports Docling"
+name = "Only the book chunker imports Docling"
 type = "protected"
 protected_modules = ["docling", "docling_core"]
-allowed_importers = ["archon.library.chunking"]
+allowed_importers = ["archon.library.books.chunking"]
 
 [[tool.importlinter.contracts]]
-name = "Only the embedder and reranker import sentence-transformers"
+name = "Only the sentence-transformers embedder and reranker import sentence-transformers"
 type = "protected"
 protected_modules = ["sentence_transformers"]
-allowed_importers = ["archon.library.embedder", "archon.answering.reranker"]
+allowed_importers = [
+    "archon.library.sentence_transformer_embedder", "archon.answering.cross_encoder_reranker",
+]
 
 [[tool.importlinter.contracts]]
-name = "Only the store imports qdrant-client"
+name = "Only the Qdrant store imports qdrant-client"
 type = "protected"
 protected_modules = ["qdrant_client"]
-allowed_importers = ["archon.library.store"]
+allowed_importers = ["archon.library.qdrant_store"]
 
 [[tool.importlinter.contracts]]
 name = "Only chat_model imports langchain-ollama and ollama"
@@ -200,14 +248,16 @@ allowed_importers = ["archon.tracing"]
 [[tool.importlinter.contracts]]
 name = "The UI imports only the answer and event models from answering, and no chat store"
 type = "forbidden"
-source_modules = ["archon.ui"]
+source_modules = ["archon.entrypoints.ui"]
 forbidden_modules = [
     "archon.answering.graph", "archon.answering.services", "archon.answering.prompts",
     "archon.answering.assembly", "archon.answering.sources", "archon.answering.reranker",
+    "archon.answering.cross_encoder_reranker",
     "archon.answering.chat_model", "archon.chats.store", "archon.chats.sqlite_store",
-    "archon.library.chunking",
-    "archon.library.embedder", "archon.library.store", "archon.library.ingestion",
-    "archon.tracing",
+    "archon.library.books.chunking",
+    "archon.library.embedder", "archon.library.sentence_transformer_embedder",
+    "archon.library.store", "archon.library.qdrant_store", "archon.library.ingestion",
+    "archon.library.services", "archon.tracing",
 ]
 
 [[tool.importlinter.contracts]]
@@ -220,7 +270,7 @@ allowed_importers = ["archon.chats.sqlite_store"]
 name = "Only api imports fastapi"
 type = "protected"
 protected_modules = ["fastapi"]
-allowed_importers = ["archon.api"]
+allowed_importers = ["archon.entrypoints.api"]
 
 # Rich is reached only through structlog's traceback formatter, never imported directly;
 # import-linter cannot protect a module nothing imports.

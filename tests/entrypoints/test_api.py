@@ -6,12 +6,12 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from archon import api
 from archon.answering.answer import ChatTurn
 from archon.answering.services import AnsweringServices
-from archon.api import create_app
 from archon.chats.sqlite_store import SqliteChatStore
 from archon.chats.store import ChatNotFoundError, ChatStore, ChatStoreError
+from archon.entrypoints import api
+from archon.entrypoints.api import create_app
 from archon.library.store import LibraryUnreachableError
 from archon.settings import Settings
 

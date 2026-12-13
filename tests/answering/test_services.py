@@ -25,16 +25,16 @@ def test_build_answering_services_passes_settings_to_each_part(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     embedder, store, reranker, chat_model = Recorder(), Recorder(), Recorder(), Recorder()
-    monkeypatch.setattr(services_module, "TextEmbedder", embedder)
-    monkeypatch.setattr(services_module.LibraryStore, "connect", store)
-    monkeypatch.setattr(services_module, "Reranker", reranker)
+    monkeypatch.setattr(services_module, "build_text_embedder", embedder)
+    monkeypatch.setattr(services_module, "connect_library_store", store)
+    monkeypatch.setattr(services_module, "CrossEncoderReranker", reranker)
     monkeypatch.setattr(services_module, "build_chat_model", chat_model)
     settings = Settings(_env_file=None, model_device="cuda")
 
     services = build_answering_services(settings)
 
-    assert embedder.calls == [("BAAI/bge-m3", "cuda")]
-    assert store.calls == [("http://localhost:6333", "library", 8, "BAAI/bge-m3")]
+    assert embedder.calls == [(settings,)]
+    assert store.calls == [(settings, 8)]
     assert reranker.calls == [("BAAI/bge-reranker-v2-m3", "cuda")]
     assert chat_model.calls == [("qwen3.5:9b", "http://localhost:11434", 16384)]
     assert services.settings is settings

@@ -5,9 +5,9 @@ import pypdfium2_raw
 import pytest
 from structlog.testing import capture_logs
 
-from archon.library.book_structure import read_book_structure
-from archon.library.books import UnreadableBookError
-from archon.library.locations import OutlineEntry
+from archon.library.books.files import UnreadableBookError
+from archon.library.books.locations import OutlineEntry
+from archon.library.books.structure import read_book_structure
 
 if TYPE_CHECKING:
     from pathlib import Path

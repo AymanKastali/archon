@@ -7,7 +7,7 @@ import pytest
 from archon.answering.answer import Answer, Coverage, Reference
 from archon.chats.sqlite_store import SqliteChatStore
 from archon.chats.store import ChatNotFoundError, ChatStore
-from archon.library.locations import Location
+from archon.library.books.locations import Location
 
 if TYPE_CHECKING:
     from collections.abc import Callable

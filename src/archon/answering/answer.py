@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from archon.library.locations import Location  # noqa: TC001 (Pydantic needs it at runtime)
+from archon.library.books.locations import Location  # noqa: TC001 (Pydantic needs it at runtime)
 
 # The heading of the general-knowledge section. Prompts ask for it and assembly finds it, so both
 # take it from here.

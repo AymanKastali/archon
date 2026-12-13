@@ -3,15 +3,15 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from archon.library.books import UnreadableBookError
-from archon.library.chunking import BookWithoutTextError
+from archon.library.books.chunking import BookWithoutTextError
+from archon.library.books.files import UnreadableBookError
 from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from archon.library.books import BookFile
-    from archon.library.chunks import Chunk
+    from archon.library.books.chunks import Chunk
+    from archon.library.books.files import BookFile
     from archon.library.embedder import TextEmbedder
     from archon.library.store import LibraryStore
 

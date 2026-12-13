@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from archon.library.text import collapse_whitespace
+from archon.library.books.text import collapse_whitespace
 from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
