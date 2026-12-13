@@ -1,19 +1,21 @@
 """The library store: books' chunks in Qdrant, with dense and keyword (BM25) vectors."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http import HTTPStatus
 from itertools import batched
 from typing import TYPE_CHECKING, Any, Final, NoReturn, TypedDict, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from qdrant_client import QdrantClient, models
-from qdrant_client.http.exceptions import ResponseHandlingException
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from archon.library.chunks import Chunk
 from archon.library.locations import Location
 from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
     from archon.settings import SearchMode
 
@@ -22,7 +24,7 @@ KEYWORD_VECTOR = "bm25"
 # Qdrant computes this BM25 model on the server, for chunks and questions alike.
 KEYWORD_MODEL = "Qdrant/bm25"
 RENAME_COLLECTION_ADVICE = "Set ARCHON_COLLECTION_NAME to a new name and ingest the books again."
-START_QDRANT_ADVICE = "Start it with: docker compose up -d qdrant"
+START_QDRANT_ADVICE = "start Qdrant with: docker compose up -d qdrant"
 # Collection metadata key naming the embedding model the dense vectors came from.
 EMBEDDING_MODEL_KEY = "embedding_model"
 # Payload keys the store filters on or checks books with. `Final` makes each a literal type,
@@ -85,13 +87,19 @@ class LibraryStore:
         self._index_book_titles()
 
     def _collection_exists(self) -> bool:
-        # Every run calls this first, so a server that is not running is reported here, in the
+        # Ingestion calls this first, so a server that is not running is reported here, in the
         # library's terms; a server lost later in the run surfaces as qdrant-client's own error.
-        try:
+        with self._reporting_unreachable_server():
             return self._client.collection_exists(self._collection_name)
+
+    @contextmanager
+    def _reporting_unreachable_server(self) -> Generator[None]:
+        try:
+            yield
         except ResponseHandlingException as error:
             server_url = self._client.init_options.get("url")  # `connect` always sets it
-            message = f"Cannot reach Qdrant at {server_url} ({error}). {START_QDRANT_ADVICE}"
+            # The owner reads this sentence as it is, in the ingest report and in the chat.
+            message = f"The library is not reachable at {server_url}; {START_QDRANT_ADVICE}"
             raise LibraryUnreachableError(message) from error
 
     def _require_matching_collection(self) -> None:
@@ -191,7 +199,12 @@ class LibraryStore:
         )
 
     def indexed_books(self) -> dict[str, str]:
-        """Title -> fingerprint of every book whose chunks are all stored."""
+        """Title -> fingerprint of every book whose chunks are all stored; empty before the first
+        ingestion."""
+        with self._reporting_unreachable_server():
+            return self._fingerprints_of_complete_books()
+
+    def _fingerprints_of_complete_books(self) -> dict[str, str]:
         fingerprints_by_title: dict[str, str] = {}
         for book_title, stored_chunk_count in self._chunk_counts_by_title().items():
             book_record = self._book_record(book_title)
@@ -210,9 +223,14 @@ class LibraryStore:
 
     def _chunk_counts_by_title(self) -> dict[str, int]:
         """Each stored book's title -> the number of its chunks in the collection."""
-        facet = self._client.facet(
-            self._collection_name, BOOK_TITLE_KEY, limit=MAX_BOOKS, exact=True
-        )
+        try:
+            facet = self._client.facet(
+                self._collection_name, BOOK_TITLE_KEY, limit=MAX_BOOKS, exact=True
+            )
+        except UnexpectedResponse as error:
+            if not _is_missing_collection(error):
+                raise
+            return {}  # nothing ingested yet
         # An exact facet still lists a removed book's title, with a count of 0.
         return {str(hit.value): hit.count for hit in facet.hits if hit.count > 0}
 
@@ -260,14 +278,15 @@ class LibraryStore:
         books: Sequence[str] | None = None,
     ) -> list[Candidate]:
         """Up to `limit` candidates, best first, from the given books, or from all books when none
-        are given."""
+        are given; none before the first ingestion."""
         stopwatch = Stopwatch()
         book_filter = _book_filter(books) if books else None
         searches_by_meaning_only = mode == "dense"
-        if searches_by_meaning_only:
-            points = self._dense_search(question_vector, limit, book_filter)
-        else:
-            points = self._hybrid_search(question, question_vector, limit, book_filter)
+        with self._reporting_unreachable_server():
+            if searches_by_meaning_only:
+                points = self._dense_search(question_vector, limit, book_filter)
+            else:
+                points = self._hybrid_search(question, question_vector, limit, book_filter)
         _log.debug(
             "library_searched",
             mode=mode,
@@ -279,14 +298,9 @@ class LibraryStore:
     def _dense_search(
         self, question_vector: list[float], limit: int, book_filter: models.Filter | None
     ) -> list[models.ScoredPoint]:
-        response = self._client.query_points(
-            self._collection_name,
-            query=question_vector,
-            using=DENSE_VECTOR,
-            query_filter=book_filter,
-            limit=limit,
+        return self._query_points(
+            question_vector, limit, using=DENSE_VECTOR, query_filter=book_filter
         )
-        return response.points
 
     def _hybrid_search(
         self,
@@ -306,13 +320,33 @@ class LibraryStore:
             filter=book_filter,
             limit=limit,
         )
-        response = self._client.query_points(
-            self._collection_name,
-            prefetch=[by_meaning, by_keywords],
-            # Reciprocal rank fusion: merges the two rankings by position, not by score.
-            query=models.FusionQuery(fusion=models.Fusion.RRF),
-            limit=limit,
-        )
+        # Reciprocal rank fusion: merges the two rankings by position, not by score.
+        fusion = models.FusionQuery(fusion=models.Fusion.RRF)
+        return self._query_points(fusion, limit, prefetch=[by_meaning, by_keywords])
+
+    def _query_points(
+        self,
+        query: list[float] | models.FusionQuery,
+        limit: int,
+        *,
+        using: str | None = None,
+        query_filter: models.Filter | None = None,
+        prefetch: list[models.Prefetch] | None = None,
+    ) -> list[models.ScoredPoint]:
+        """The points a query finds; none before the first ingestion has created the collection."""
+        try:
+            response = self._client.query_points(
+                self._collection_name,
+                query=query,
+                using=using,
+                query_filter=query_filter,
+                prefetch=prefetch,
+                limit=limit,
+            )
+        except UnexpectedResponse as error:
+            if not _is_missing_collection(error):
+                raise
+            return []  # nothing ingested yet
         return response.points
 
     def remove_book(self, book_title: str) -> None:
@@ -327,6 +361,10 @@ class LibraryStore:
             points_selector=models.FilterSelector(filter=this_book),
             wait=True,
         )
+
+
+def _is_missing_collection(error: UnexpectedResponse) -> bool:
+    return error.status_code == HTTPStatus.NOT_FOUND
 
 
 def _book_filter(book_titles: Sequence[str]) -> models.Filter:

@@ -2,8 +2,13 @@ import httpx
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_ollama import ChatOllama
+from ollama import ResponseError
 
-from archon.answering.chat_model import ANSWER_TEMPERATURE, build_chat_model
+from archon.answering.chat_model import (
+    ANSWER_TEMPERATURE,
+    build_chat_model,
+    chat_model_failure_message,
+)
 from archon.settings import Settings
 
 UNUSED_URL = "http://localhost:1"  # nothing listens here, so building must not contact Ollama
@@ -22,6 +27,33 @@ def test_chat_model_has_reasoning_off_and_context_window() -> None:
     assert model.temperature == ANSWER_TEMPERATURE
     assert model.model == "qwen3.5:9b"
     assert model.base_url == UNUSED_URL
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            ConnectionError("Failed to connect to Ollama."),
+            f"Ollama is not reachable at {UNUSED_URL}; start it with: ollama serve",
+        ),
+        (
+            ResponseError("model 'qwen3.5:9b' not found", 404),
+            "Model qwen3.5:9b is not pulled; run: ollama pull qwen3.5:9b",
+        ),
+    ],
+    ids=["ollama_down", "model_not_pulled"],
+)
+def test_failure_message_names_ollama_cause(error: Exception, message: str) -> None:
+    assert chat_model_failure_message(error, "qwen3.5:9b", UNUSED_URL) == message
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ValueError("bad"), ResponseError("server error", 500)],
+    ids=["other_error", "other_ollama_status"],
+)
+def test_failure_message_ignores_other_errors(error: Exception) -> None:
+    assert chat_model_failure_message(error, "qwen3.5:9b", UNUSED_URL) is None
 
 
 @pytest.fixture

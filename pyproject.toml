@@ -15,6 +15,7 @@ dependencies = [
     "langchain-ollama>=1.2.0",
     "langfuse>=5.3.0",
     "langgraph>=1.3.2",
+    "ollama>=0.6.5",
     "pydantic-settings>=2.16.4",
     "pypdfium2>=5.15.2",
     "qdrant-client>=1.20.0",
@@ -50,6 +51,7 @@ lint = [
 test = [
     "fpdf2>=2.9.0",
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
 ]
 
@@ -75,7 +77,8 @@ ignore = [
 allowed-confusables = ["–", "›"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004", "INP001"] # pytest needs no __init__.py in tests/
+# pytest needs no __init__.py in tests/; fakes mirror library signatures typed with Any.
+"tests/**" = ["S101", "PLR2004", "INP001", "ANN401"]
 
 [tool.ty.environment]
 python-version = "3.14"
@@ -90,6 +93,7 @@ markers = [
     "integration: needs running services (Qdrant, Ollama) or downloaded models; not run by make test",
     "qdrant: an integration test that needs only Qdrant; run by make test-qdrant, and in CI",
 ]
+asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["ignore::DeprecationWarning:deepeval.*"]
 
@@ -164,10 +168,28 @@ protected_modules = ["qdrant_client"]
 allowed_importers = ["archon.library.store"]
 
 [[tool.importlinter.contracts]]
-name = "Only chat_model imports langchain-ollama"
+name = "Only chat_model imports langchain-ollama and ollama"
 type = "protected"
-protected_modules = ["langchain_ollama"]
+protected_modules = ["langchain_ollama", "ollama"]
 allowed_importers = ["archon.answering.chat_model"]
+
+[[tool.importlinter.contracts]]
+name = "Only graph imports langgraph"
+type = "protected"
+protected_modules = ["langgraph"]
+allowed_importers = ["archon.answering.graph"]
+
+[[tool.importlinter.contracts]]
+name = "Only tracing imports langfuse"
+type = "protected"
+protected_modules = ["langfuse"]
+allowed_importers = ["archon.tracing"]
+
+[[tool.importlinter.contracts]]
+name = "Only api imports fastapi"
+type = "protected"
+protected_modules = ["fastapi"]
+allowed_importers = ["archon.api"]
 
 # Rich is reached only through structlog's traceback formatter, never imported directly;
 # import-linter cannot protect a module nothing imports.

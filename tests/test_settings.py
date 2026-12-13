@@ -150,11 +150,34 @@ def test_get_settings_returns_one_shared_instance() -> None:
 ENV_EXAMPLE = Path(__file__).parent.parent / ".env.example"
 
 
-def test_env_example_documents_every_field() -> None:
+COMPOSE_FILE = ENV_EXAMPLE.parent / "docker-compose.yml"
+COMPOSE_BLOCK_MARKER = "# compose"
+
+
+def env_example_keys() -> tuple[list[str], list[str]]:
+    """The keys above the compose block (Archon's settings) and the keys in it."""
     lines = ENV_EXAMPLE.read_text().splitlines()
-    keys = [line.split("=", 1)[0] for line in lines if "=" in line and not line.startswith("#")]
+    marker_line = next(
+        index for index, line in enumerate(lines) if line.startswith(COMPOSE_BLOCK_MARKER)
+    )
+    return _keys_in(lines[:marker_line]), _keys_in(lines[marker_line:])
+
+
+def _keys_in(lines: list[str]) -> list[str]:
+    return [line.split("=", 1)[0] for line in lines if "=" in line and not line.startswith("#")]
+
+
+def test_env_example_documents_every_field() -> None:
+    settings_keys, _ = env_example_keys()
     expected = [
         field.validation_alias or f"ARCHON_{name.upper()}"
         for name, field in Settings.model_fields.items()
     ]
-    assert keys == expected  # same keys, same order as the fields
+    assert settings_keys == expected  # same keys, same order as the fields
+
+
+def test_env_example_compose_keys_are_used_by_compose() -> None:
+    _, compose_keys = env_example_keys()
+    compose_file = COMPOSE_FILE.read_text()
+    assert compose_keys
+    assert [key for key in compose_keys if f"${{{key}:-" not in compose_file] == []

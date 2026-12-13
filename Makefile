@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest clean
+.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest api clean
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -50,6 +50,9 @@ audit: ## Scan the locked dependencies for known vulnerabilities (retried once i
 
 ingest: ## Index the books in the books folder
 	uv run archon-ingest
+
+api: ## Serve the answering API on http://127.0.0.1:8000 (needs Qdrant and Ollama to answer)
+	uv run uvicorn archon.api:app --host 127.0.0.1 --port 8000
 
 clean: ## Remove caches and coverage output
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov dist
