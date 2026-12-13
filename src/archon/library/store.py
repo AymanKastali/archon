@@ -72,6 +72,10 @@ class LibraryStore(Protocol):
         also by the question's keywords."""
         ...
 
+    def book_chunks(self, book_title: str) -> list[Chunk]:
+        """Every chunk stored under the title, in page order; none for a title not stored."""
+        ...
+
     def remove_book(self, book_title: str) -> None:
         """Delete every chunk stored under the title; a title not stored is not an error."""
         ...

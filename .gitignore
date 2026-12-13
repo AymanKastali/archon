@@ -22,3 +22,7 @@ data/*
 !data/books/
 data/books/*
 !data/books/.gitkeep
+
+# Evaluation files that hold passage text
+eval/golden_set.draft.json
+eval/runs/

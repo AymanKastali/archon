@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest api clean
+.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest api eval-draft eval-finalize clean
 
 help: ## List the available targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
 
 install: ## Install all dependency groups and the git hooks
 	uv sync --all-groups
@@ -53,6 +53,12 @@ ingest: ## Index the books in the books folder
 
 api: ## Serve the answering API on http://127.0.0.1:8000 (needs Qdrant and Ollama to answer)
 	uv run uvicorn archon.entrypoints.api:app --host 127.0.0.1 --port 8000
+
+eval-draft: ## Draft golden questions from the indexed books for review (needs Qdrant and Ollama)
+	uv run archon-draft-golden-set
+
+eval-finalize: ## Write the reviewed draft questions to the golden set (see eval/README.md)
+	uv run archon-draft-golden-set --finalize
 
 clean: ## Remove caches and coverage output
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov dist

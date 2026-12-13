@@ -87,6 +87,21 @@ def test_replace_book_rejects_a_book_without_chunks(store: LibraryStore) -> None
     assert store.stored_titles() == set()
 
 
+def test_book_chunks_returns_only_that_book_in_page_order(
+    store: LibraryStore, index_book: BookIndexer
+) -> None:
+    index_book(store, "Book A", ["one", "two", "three"])
+    index_book(store, "Book B", ["four"])
+
+    book_a_chunks = store.book_chunks("Book A")
+
+    assert [chunk.text for chunk in book_a_chunks] == ["one", "two", "three"]
+
+
+def test_book_chunks_of_unknown_title_is_empty(store: LibraryStore) -> None:
+    assert store.book_chunks("Not There") == []
+
+
 def test_remove_book(store: LibraryStore, index_book: BookIndexer) -> None:
     index_book(store, "Book A", ["one"])
     index_book(store, "Book B", ["two"])

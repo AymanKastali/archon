@@ -14,10 +14,9 @@ from archon.answering.answer import (
 from archon.answering.events import ErrorEvent, FinalEvent, StageEvent, TokenEvent
 from archon.answering.graph import build_answering_graph, stream_answer
 from archon.answering.services import AnsweringServices
-from archon.library.books.chunks import Chunk
-from archon.library.books.locations import Location
-from archon.library.store import Candidate, LibraryUnreachableError
+from archon.library.store import LibraryUnreachableError
 from archon.settings import Settings
+from tests.answering.conftest import FakeStore
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -33,47 +32,6 @@ LIBRARY_UNREACHABLE = (
     "The library is not reachable at http://localhost:6333; "
     "start Qdrant with: docker compose up -d qdrant"
 )
-
-
-def make_candidate(number: int) -> Candidate:
-    location = Location(
-        book_title="DDIA",
-        page_start=number,
-        page_end=number,
-        printed_page_start=str(number),
-        printed_page_end=str(number),
-        chapter=f"{number}. Chapter",
-    )
-    chunk = Chunk(
-        text=f"Passage {number}.", heading_path=location.heading_path(), location=location
-    )
-    return Candidate(chunk=chunk, score=1.0 / number)
-
-
-CANDIDATES = [make_candidate(number) for number in range(1, 5)]
-
-
-class FakeStore:
-    def __init__(
-        self, candidates: Sequence[Candidate] = CANDIDATES, error: Exception | None = None
-    ) -> None:
-        self._candidates = list(candidates)
-        self._error = error
-        self.searches: list[dict[str, Any]] = []
-
-    def search(
-        self,
-        question: str,
-        question_vector: list[float],
-        limit: int,
-        mode: str,
-        books: Sequence[str] | None = None,
-    ) -> list[Candidate]:
-        del question_vector  # the fake's results do not depend on it
-        self.searches.append({"question": question, "limit": limit, "mode": mode, "books": books})
-        if self._error is not None:
-            raise self._error
-        return self._candidates[:limit]
 
 
 class RecordingChatModel(GenericFakeChatModel):
@@ -116,8 +74,8 @@ def make_services(
     settings = Settings(_env_file=None, source_count=2, **setting_values)
     return AnsweringServices(
         store=store or FakeStore(),  # ty: ignore[invalid-argument-type]
-        embedder=fake_embedder,  # ty: ignore[invalid-argument-type]
-        reranker=fake_reranker,  # ty: ignore[invalid-argument-type]
+        embedder=fake_embedder,
+        reranker=fake_reranker,
         chat_model=model,
         settings=settings,
     )

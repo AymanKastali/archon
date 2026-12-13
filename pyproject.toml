@@ -27,6 +27,7 @@ dependencies = [
 
 [project.scripts]
 archon-ingest = "archon.entrypoints.ingest:main"
+archon-draft-golden-set = "archon.entrypoints.evaluation.draft:main"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
@@ -89,6 +90,7 @@ error-on-warning = true
 
 [tool.pytest]
 testpaths = ["tests"]
+pythonpath = ["."]  # lets tests import shared helpers as `tests.<package>.conftest`
 addopts = ["--cov=archon", "--cov-report=term-missing", "--cov-fail-under=80"]
 markers = [
     "integration: needs running services (Qdrant, Ollama) or downloaded models; not run by make test",
@@ -127,12 +129,13 @@ layers = [
 exhaustive = true
 
 # Inside entrypoints/: each entry point stands alone (the UI reaches the API over HTTP only); a
-# new one, e.g. evaluation, joins the list.
+# new one joins the list.
 [[tool.importlinter.contracts]]
-name = "entrypoints: api, ui and ingest never import each other"
+name = "entrypoints: api, ui, ingest and evaluation never import each other"
 type = "independence"
 modules = [
     "archon.entrypoints.api", "archon.entrypoints.ui", "archon.entrypoints.ingest",
+    "archon.entrypoints.evaluation",
 ]
 
 # Inside library/: each line may import only from the lines below it. Services builds the
@@ -173,11 +176,12 @@ layers = ["(sqlite_store)", "(store)", "(chat)"]
 
 # Inside answering/: each line may import only from the lines below it.
 [[tool.importlinter.contracts]]
-name = "answering: graph, prompts | assembly | services, cross-encoder reranker, reranker | chat model | events, answer | sources"
+name = "answering: graph, retrieval, prompts | assembly | services, cross-encoder reranker, reranker | chat model | events, answer | sources"
 type = "layers"
 containers = ["archon.answering"]
 layers = [
     "(graph)",
+    "(retrieval)",
     "(prompts) | (assembly) | (services)",
     "(cross_encoder_reranker)",
     "(reranker) | (chat_model) | (events)",
@@ -231,6 +235,16 @@ name = "Only chat_model imports langchain-ollama and ollama"
 type = "protected"
 protected_modules = ["langchain_ollama", "ollama"]
 allowed_importers = ["archon.answering.chat_model"]
+
+[[tool.importlinter.contracts]]
+name = "Only the evaluation's DeepEval wrappers import deepeval"
+type = "protected"
+protected_modules = ["deepeval"]
+# The judge adapter and the golden-set drafting (DeepEval's synthesizer).
+allowed_importers = [
+    "archon.entrypoints.evaluation.deepeval_judge",
+    "archon.entrypoints.evaluation.drafting",
+]
 
 [[tool.importlinter.contracts]]
 name = "Only graph imports langgraph"

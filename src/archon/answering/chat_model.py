@@ -4,6 +4,7 @@ code sees only LangChain's `BaseChatModel`, so another provider can replace Olla
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import httpx
 from langchain_ollama import ChatOllama
 from ollama import ResponseError
 
@@ -14,7 +15,9 @@ if TYPE_CHECKING:
 ANSWER_TEMPERATURE = 0.2
 
 
-def build_chat_model(model_name: str, base_url: str, context_window_tokens: int) -> BaseChatModel:
+def build_chat_model(
+    model_name: str, base_url: str, context_window_tokens: int, temperature: float
+) -> BaseChatModel:
     """The chat model, with thinking off. Building it contacts nothing: a model that is not pulled
     fails at its first call."""
     return ChatOllama(
@@ -25,15 +28,16 @@ def build_chat_model(model_name: str, base_url: str, context_window_tokens: int)
         # The only limit. No `num_predict`: Ollama then sets no token cap, so a long answer is
         # never cut short.
         num_ctx=context_window_tokens,
-        temperature=ANSWER_TEMPERATURE,
+        temperature=temperature,
     )
 
 
 def chat_model_failure_message(error: Exception, model_name: str, base_url: str) -> str | None:
     """A sentence telling the owner how to fix a failed chat-model call, or None when the failure
     is not one Ollama is known to cause."""
-    # The Ollama client turns a refused connection into the built-in ConnectionError.
-    is_ollama_down = isinstance(error, ConnectionError)
+    # The Ollama client turns a refused connection into the built-in ConnectionError, except on
+    # the streaming path every ChatOllama call takes, which lets httpx's ConnectError through.
+    is_ollama_down = isinstance(error, ConnectionError | httpx.ConnectError)
     if is_ollama_down:
         return f"Ollama is not reachable at {base_url}; start it with: ollama serve"
     is_model_not_pulled = (

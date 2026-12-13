@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING, Any
 
 from archon.answering import services as services_module
+from archon.answering.chat_model import ANSWER_TEMPERATURE
 from archon.answering.services import build_answering_services
 from archon.settings import Settings
 
@@ -36,5 +37,5 @@ def test_build_answering_services_passes_settings_to_each_part(
     assert embedder.calls == [(settings,)]
     assert store.calls == [(settings, 8)]
     assert reranker.calls == [("BAAI/bge-reranker-v2-m3", "cuda")]
-    assert chat_model.calls == [("qwen3.5:9b", "http://localhost:11434", 16384)]
+    assert chat_model.calls == [("qwen3.5:9b", "http://localhost:11434", 16384, ANSWER_TEMPERATURE)]
     assert services.settings is settings

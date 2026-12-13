@@ -14,7 +14,8 @@ from archon.answering.assembly import assemble_answer
 from archon.answering.chat_model import chat_model_failure_message
 from archon.answering.events import ErrorEvent, FinalEvent, StageEvent, TokenEvent
 from archon.answering.prompts import answer_messages, condense_messages
-from archon.answering.sources import Source
+from archon.answering.retrieval import pick_sources, search_candidates
+from archon.answering.sources import Source  # noqa: TC001
 from archon.library.store import Candidate, LibraryUnreachableError
 from archon.logs import get_logger
 
@@ -135,32 +136,18 @@ class _AnsweringNodes:
 
     async def retrieve(self, state: AnsweringState) -> AnsweringState:
         _report_stage("searching")
-        question = state["standalone_question"]
-        question_vector = await asyncio.to_thread(self._services.embedder.embed_question, question)
         candidates = await asyncio.to_thread(
-            self._services.store.search,
-            question,
-            question_vector,
-            self._settings.candidate_count,
-            self._settings.search_mode,
-            state["books"],
+            search_candidates, self._services, state["standalone_question"], state["books"]
         )
         return {"candidates": candidates}
 
     async def rerank(self, state: AnsweringState) -> AnsweringState:
-        candidates = state["candidates"]
-        source_count = self._settings.source_count
         if self._settings.rerank_enabled:
             _report_stage("reranking")
-            best_candidates = await asyncio.to_thread(
-                self._services.reranker.rerank,
-                state["standalone_question"],
-                candidates,
-                source_count,
-            )
-        else:
-            best_candidates = candidates[:source_count]  # search's own order
-        return {"sources": _numbered_sources(best_candidates)}
+        sources = await asyncio.to_thread(
+            pick_sources, self._services, state["standalone_question"], state["candidates"]
+        )
+        return {"sources": sources}
 
     async def generate(self, state: AnsweringState) -> AnsweringState:
         _report_stage("writing")
@@ -183,13 +170,6 @@ def _last_turns(history: Sequence[ChatTurn], turn_count: int) -> list[ChatTurn]:
     if turn_count == 0:
         return []  # history[-0:] would be the whole history
     return list(history[-turn_count:])
-
-
-def _numbered_sources(best_candidates: Sequence[Candidate]) -> list[Source]:
-    return [
-        Source(number=number, chunk=candidate.chunk)
-        for number, candidate in enumerate(best_candidates, start=1)
-    ]
 
 
 def _report_stage(stage: Stage) -> None:
