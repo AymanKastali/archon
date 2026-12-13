@@ -217,6 +217,7 @@ dependencies = [
     { name = "langchain-ollama" },
     { name = "langfuse" },
     { name = "langgraph" },
+    { name = "ollama" },
     { name = "pydantic-settings" },
     { name = "pypdfium2" },
     { name = "qdrant-client" },
@@ -234,6 +235,7 @@ dev = [
     { name = "import-linter" },
     { name = "prek" },
     { name = "pytest" },
+    { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "ty" },
@@ -251,6 +253,7 @@ lint = [
 test = [
     { name = "fpdf2" },
     { name = "pytest" },
+    { name = "pytest-asyncio" },
     { name = "pytest-cov" },
 ]
 
@@ -263,6 +266,7 @@ requires-dist = [
     { name = "langchain-ollama", specifier = ">=1.2.0" },
     { name = "langfuse", specifier = ">=5.3.0" },
     { name = "langgraph", specifier = ">=1.3.2" },
+    { name = "ollama", specifier = ">=0.6.5" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "qdrant-client", specifier = ">=1.20.0" },
@@ -280,6 +284,7 @@ dev = [
     { name = "import-linter", specifier = ">=2.17" },
     { name = "prek", specifier = ">=0.6.0" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "ruff", specifier = ">=0.17.7" },
     { name = "ty", specifier = ">=1.4.0" },
@@ -295,6 +300,7 @@ lint = [
 test = [
     { name = "fpdf2", specifier = ">=2.9.0" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
 ]
 

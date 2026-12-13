@@ -1,9 +1,11 @@
 """The chat model that condenses follow-ups and writes answers, served by Ollama. The rest of the
 code sees only LangChain's `BaseChatModel`, so another provider can replace Ollama here alone."""
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from langchain_ollama import ChatOllama
+from ollama import ResponseError
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
@@ -25,3 +27,18 @@ def build_chat_model(model_name: str, base_url: str, context_window_tokens: int)
         num_ctx=context_window_tokens,
         temperature=ANSWER_TEMPERATURE,
     )
+
+
+def chat_model_failure_message(error: Exception, model_name: str, base_url: str) -> str | None:
+    """A sentence telling the owner how to fix a failed chat-model call, or None when the failure
+    is not one Ollama is known to cause."""
+    # The Ollama client turns a refused connection into the built-in ConnectionError.
+    is_ollama_down = isinstance(error, ConnectionError)
+    if is_ollama_down:
+        return f"Ollama is not reachable at {base_url}; start it with: ollama serve"
+    is_model_not_pulled = (
+        isinstance(error, ResponseError) and error.status_code == HTTPStatus.NOT_FOUND
+    )
+    if is_model_not_pulled:
+        return f"Model {model_name} is not pulled; run: ollama pull {model_name}"
+    return None

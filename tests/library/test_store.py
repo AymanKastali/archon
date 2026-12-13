@@ -4,7 +4,9 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from httpx import Headers
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import UnexpectedResponse
 from structlog.testing import capture_logs
 
 from archon.library import store as store_module
@@ -183,8 +185,13 @@ def test_stored_titles_leave_out_a_title_counted_zero() -> None:
 
 def test_unreachable_server_raises_library_unreachable() -> None:
     library_store = LibraryStore.connect("http://localhost:1", "library", 8, EMBEDDING_MODEL)
-    with pytest.raises(LibraryUnreachableError, match="localhost:1"):
+    sentence = (
+        "The library is not reachable at http://localhost:1; "
+        "start Qdrant with: docker compose up -d qdrant"
+    )
+    with pytest.raises(LibraryUnreachableError) as raised:
         library_store.ensure_collection()
+    assert str(raised.value) == sentence
 
 
 def test_replace_book_rejects_mismatched_vectors() -> None:
@@ -254,6 +261,44 @@ def test_point_without_payload_is_reported() -> None:
     client = MagicMock()
     client.query_points.return_value.points = [models.ScoredPoint(id=7, version=1, score=0.5)]
     with pytest.raises(ValueError, match="7"):
+        LibraryStore(client, "library", 8, EMBEDDING_MODEL).search("Raft", [0.1] * 8, 5, "dense")
+
+
+def test_search_on_unreachable_server_raises_library_unreachable() -> None:
+    library_store = LibraryStore.connect("http://localhost:1", "library", 8, EMBEDDING_MODEL)
+    with pytest.raises(LibraryUnreachableError, match="localhost:1"):
+        library_store.search("Raft", [0.1] * 8, 5, "dense")
+
+
+def test_indexed_books_on_unreachable_server_raises_library_unreachable() -> None:
+    library_store = LibraryStore.connect("http://localhost:1", "library", 8, EMBEDDING_MODEL)
+    with pytest.raises(LibraryUnreachableError, match="localhost:1"):
+        library_store.indexed_books()
+
+
+def missing_collection_client() -> MagicMock:
+    client = MagicMock()
+    not_found = UnexpectedResponse(404, "Not Found", b"Collection not found", Headers())
+    client.query_points.side_effect = not_found
+    client.facet.side_effect = not_found
+    return client
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "dense"])
+def test_search_before_any_ingestion_finds_nothing(mode: SearchMode) -> None:
+    library_store = LibraryStore(missing_collection_client(), "library", 8, EMBEDDING_MODEL)
+    assert library_store.search("Raft", [0.1] * 8, 5, mode) == []
+
+
+def test_indexed_books_before_any_ingestion_is_empty() -> None:
+    library_store = LibraryStore(missing_collection_client(), "library", 8, EMBEDDING_MODEL)
+    assert library_store.indexed_books() == {}
+
+
+def test_other_server_errors_are_not_hidden() -> None:
+    client = MagicMock()
+    client.query_points.side_effect = UnexpectedResponse(500, "Error", b"", Headers())
+    with pytest.raises(UnexpectedResponse):
         LibraryStore(client, "library", 8, EMBEDDING_MODEL).search("Raft", [0.1] * 8, 5, "dense")
 
 
