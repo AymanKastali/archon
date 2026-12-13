@@ -16,20 +16,20 @@ from docling_core.types.doc import (
 )
 from structlog.testing import capture_logs
 
-from archon.library import chunking
-from archon.library.books import BookFile, UnreadableBookError
-from archon.library.chunking import (
+from archon.library.books import chunking
+from archon.library.books.chunking import (
     BookChunker,
     BookWithoutTextError,
     chunks_from_document,
 )
-from archon.library.locations import BookStructure
+from archon.library.books.files import BookFile, UnreadableBookError
+from archon.library.books.locations import BookStructure
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from archon.library.chunks import Chunk
+    from archon.library.books.chunks import Chunk
     from tests.conftest import PdfMaker
 
 PAGE_COUNT = 3

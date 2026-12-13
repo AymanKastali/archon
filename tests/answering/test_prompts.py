@@ -10,8 +10,8 @@ from archon.answering.prompts import (
     condense_messages,
 )
 from archon.answering.sources import Source
-from archon.library.chunks import Chunk
-from archon.library.locations import Location
+from archon.library.books.chunks import Chunk
+from archon.library.books.locations import Location
 
 HEADING_LINE = f"## {GENERAL_KNOWLEDGE_HEADING}"
 

@@ -11,18 +11,18 @@ from docling_core.transforms.chunker.doc_chunk import DocChunk
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 
-from archon.library.book_structure import read_book_structure
-from archon.library.books import UnreadableBookError
-from archon.library.chunks import build_chunk
+from archon.library.books.chunks import build_chunk
+from archon.library.books.files import UnreadableBookError
+from archon.library.books.structure import read_book_structure
 from archon.logs import Stopwatch, get_logger
 
 if TYPE_CHECKING:
     from docling.datamodel.document import ConversionResult
     from docling_core.types.doc import DoclingDocument
 
-    from archon.library.books import BookFile
-    from archon.library.chunks import Chunk
-    from archon.library.locations import BookStructure
+    from archon.library.books.chunks import Chunk
+    from archon.library.books.files import BookFile
+    from archon.library.books.locations import BookStructure
 
 # Docling raises ConversionError for a file it cannot open, and RuntimeError when a pipeline
 # stage (layout, assembly, reading order) fails on the book. A RuntimeError from the machine,

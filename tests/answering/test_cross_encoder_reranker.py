@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 from structlog.testing import capture_logs
 
-from archon.answering import reranker
-from archon.answering.reranker import Reranker
-from archon.library.chunks import Chunk
-from archon.library.locations import Location
+from archon.answering import cross_encoder_reranker
+from archon.answering.cross_encoder_reranker import CrossEncoderReranker
+from archon.library.books.chunks import Chunk
+from archon.library.books.locations import Location
 from archon.library.store import Candidate
 
 if TYPE_CHECKING:
@@ -72,7 +72,7 @@ def stub_cross_encoder(monkeypatch: pytest.MonkeyPatch) -> StubCrossEncoder:
                 for position, document in best_first[:top_k]
             ]
 
-    monkeypatch.setattr(reranker, "CrossEncoder", StubModel)
+    monkeypatch.setattr(cross_encoder_reranker, "CrossEncoder", StubModel)
     return stub
 
 
@@ -82,7 +82,7 @@ def score_texts(stub: StubCrossEncoder, scores_by_text: dict[str, float]) -> Non
 
 
 def test_model_is_loaded_with_given_name_and_device(stub_cross_encoder: StubCrossEncoder) -> None:
-    Reranker("BAAI/bge-reranker-v2-m3", "cpu")
+    CrossEncoderReranker("BAAI/bge-reranker-v2-m3", "cpu")
     assert stub_cross_encoder.model_name == "BAAI/bge-reranker-v2-m3"
     assert stub_cross_encoder.init_kwargs == {"device": "cpu"}
 
@@ -97,7 +97,7 @@ def test_rerank_orders_by_cross_encoder_score_and_keeps_n(
     )
     score_texts(stub_cross_encoder, {"Raft": 0.4, "B-trees": 0.1, "Leader election": 0.9})
 
-    reranked = Reranker("model", "cpu").rerank("Who leads?", candidates, keep=2)
+    reranked = CrossEncoderReranker("model", "cpu").rerank("Who leads?", candidates, keep=2)
 
     assert [candidate.chunk.text for candidate in reranked] == ["Leader election", "Raft"]
     assert [candidate.score for candidate in reranked] == pytest.approx([0.9, 0.4])
@@ -113,7 +113,7 @@ def test_rerank_scores_contextualized_text_in_batches_of_16(
 ) -> None:
     candidates = [make_candidate("Raft"), make_candidate("B-trees"), make_candidate("Paxos")]
 
-    Reranker("model", "cpu").rerank("Who leads?", candidates, keep=2)
+    CrossEncoderReranker("model", "cpu").rerank("Who leads?", candidates, keep=2)
 
     [call] = stub_cross_encoder.rank_calls
     assert call.query == "Who leads?"
@@ -124,7 +124,7 @@ def test_rerank_scores_contextualized_text_in_batches_of_16(
 def test_reranked_scores_are_plain_python_floats(stub_cross_encoder: StubCrossEncoder) -> None:
     score_texts(stub_cross_encoder, {"Raft": 0.4, "Paxos": 0.2})
 
-    reranked = Reranker("model", "cpu").rerank(
+    reranked = CrossEncoderReranker("model", "cpu").rerank(
         "Who leads?", [make_candidate("Raft"), make_candidate("Paxos")], keep=2
     )
 
@@ -138,7 +138,7 @@ def test_rerank_maps_results_back_by_position_not_text() -> None:
         make_candidate("Raft", book_title="Database Internals"),
     ]
 
-    reranked = Reranker("model", "cpu").rerank("Who leads?", candidates, keep=2)
+    reranked = CrossEncoderReranker("model", "cpu").rerank("Who leads?", candidates, keep=2)
 
     books = sorted(candidate.chunk.location.book_title for candidate in reranked)
     assert books == ["DDIA", "Database Internals"]
@@ -147,7 +147,7 @@ def test_rerank_maps_results_back_by_position_not_text() -> None:
 def test_rerank_keeps_all_when_fewer_than_keep(stub_cross_encoder: StubCrossEncoder) -> None:
     score_texts(stub_cross_encoder, {"Raft": 0.2, "Paxos": 0.7})
 
-    reranked = Reranker("model", "cpu").rerank(
+    reranked = CrossEncoderReranker("model", "cpu").rerank(
         "Who leads?", [make_candidate("Raft"), make_candidate("Paxos")], keep=6
     )
 
@@ -155,7 +155,7 @@ def test_rerank_keeps_all_when_fewer_than_keep(stub_cross_encoder: StubCrossEnco
 
 
 def test_rerank_empty_candidates_returns_empty(stub_cross_encoder: StubCrossEncoder) -> None:
-    assert Reranker("model", "cpu").rerank("Who leads?", [], keep=6) == []
+    assert CrossEncoderReranker("model", "cpu").rerank("Who leads?", [], keep=6) == []
     assert stub_cross_encoder.rank_calls == []
 
 
@@ -186,7 +186,7 @@ def test_bge_reranker_puts_the_answering_passage_first() -> None:
         "response until it expires."
     )
 
-    reranked = Reranker("BAAI/bge-reranker-v2-m3", "cpu").rerank(
+    reranked = CrossEncoderReranker("BAAI/bge-reranker-v2-m3", "cpu").rerank(
         "How do the nodes of a cluster choose a leader?",
         [b_trees, http_caching, leader_election],
         keep=3,
@@ -200,7 +200,7 @@ def test_loading_the_model_logs_its_name_device_and_time(
     stub_cross_encoder: StubCrossEncoder,  # noqa: ARG001
 ) -> None:
     with capture_logs() as events:
-        Reranker("BAAI/bge-reranker-v2-m3", "cpu")
+        CrossEncoderReranker("BAAI/bge-reranker-v2-m3", "cpu")
     [loaded] = events
     assert loaded["event"] == "reranker_model_loaded"
     assert loaded["log_level"] == "debug"
@@ -212,7 +212,7 @@ def test_rerank_logs_how_many_candidates_it_kept_without_the_question(
     stub_cross_encoder: StubCrossEncoder,  # noqa: ARG001
 ) -> None:
     candidates = [make_candidate("Raft"), make_candidate("B-trees"), make_candidate("Paxos")]
-    model = Reranker("model", "cpu")
+    model = CrossEncoderReranker("model", "cpu")
     with capture_logs() as events:
         model.rerank("Who leads?", candidates, keep=2)
     [reranked] = events

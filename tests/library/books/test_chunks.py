@@ -1,5 +1,5 @@
-from archon.library.chunks import build_chunk
-from archon.library.locations import BookStructure, OutlineEntry
+from archon.library.books.chunks import build_chunk
+from archon.library.books.locations import BookStructure, OutlineEntry
 
 OUTLINED = BookStructure(
     outline=(OutlineEntry(1, "5. Replication", 1), OutlineEntry(2, "Leaders and Followers", 2)),

@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from archon.library.locations import (
+from archon.library.books.locations import (
     Bookmark,
     BookStructure,
     Location,

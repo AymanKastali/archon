@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     rerank_enabled: bool = True
     judge_model: str = "qwen3.5:9b"
     api_url: str = "http://localhost:8000"
+    chat_database_path: Path = Path("data/archon.db")
     # The level of Archon's own log events; outside libraries never go below warnings.
     log_level: LogLevel = "info"
     log_format: LogFormat = "console"  # json: one object per line, for a file or a log tool

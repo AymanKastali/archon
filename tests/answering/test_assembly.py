@@ -3,8 +3,8 @@ import pytest
 from archon.answering.answer import Answer, Coverage
 from archon.answering.assembly import assemble_answer
 from archon.answering.sources import Source
-from archon.library.chunks import Chunk
-from archon.library.locations import Location
+from archon.library.books.chunks import Chunk
+from archon.library.books.locations import Location
 
 HEADING = "## General knowledge — not from your books"
 

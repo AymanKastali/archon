@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from archon.library.chunks import Chunk
+    from archon.library.books.chunks import Chunk
 
 
 @dataclass(frozen=True)

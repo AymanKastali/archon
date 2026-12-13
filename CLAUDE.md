@@ -29,7 +29,7 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
 ## Workflow
 
 - **One spec and plan per group of parent-plan tasks**, not one per task. The
-  remaining groups: 12–14 (answering graph, tracing, API), 15 (UI), 16–18
+  remaining groups: 15 (UI, saved chats), 16–18
   (evaluation), 19 (containers, README).
 - **One PR per group, one commit per PR where practical**, with one
   clean-code review of the whole change before that commit.
@@ -55,13 +55,20 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
   Ollama can be swapped for vLLM or a cloud API by configuration.
 - **Settings** come from one pydantic-settings class reading `.env`;
   `.env.example` documents every key.
-- **Dependencies point down:** entry points (`api`, `ui`, `evaluation`,
-  `ingest`) → `answering` | `tracing` → `library` → `logs` → `settings`, enforced by
-  import-linter (`[tool.importlinter]` in `pyproject.toml`). A new top-level
-  module gets a layer there; fix a broken contract by moving code, not by
-  loosening it. The spec's "Code architecture" holds the rest: each outside
+- **Dependencies point down:** `entrypoints/` (`api`, `ui`, `ingest`, and
+  `evaluation` to come; never importing each other) → `chats` → `answering` |
+  `tracing` → `library` → `logs` → `settings`, enforced by import-linter
+  (`[tool.importlinter]` in `pyproject.toml`). A new top-level module gets a
+  layer there, a new entry point goes in `entrypoints/`; fix a broken contract
+  by moving code, not by loosening it. The spec's "Code architecture" holds the rest: each outside
   library only in its wrapper, only entry points call `get_settings()`,
   `build_answering_services()` builds the answering parts.
+- **Every outside service sits behind a `Protocol`** (library store, embedder,
+  reranker, chat store): callers name the interface, the implementation lives in
+  a module named after its technology (`qdrant_store.py`) next to its interface,
+  and is built only by a package's `services.py` (`library/`, `answering/`) or,
+  for the chat store, the API. A new service gets an interface the same way; a
+  store's interface gets a contract test suite every implementation runs. The chat model's interface is LangChain's `BaseChatModel`.
 - **Python 3.14 only.** Use modern syntax (PEP 695 generics, `type` aliases,
   PEP 649 deferred annotations — no `from __future__ import annotations`).
 

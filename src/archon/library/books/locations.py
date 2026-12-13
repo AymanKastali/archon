@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Protocol
 
-from archon.library.text import collapse_whitespace
+from archon.library.books.text import collapse_whitespace
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

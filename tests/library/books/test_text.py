@@ -1,4 +1,4 @@
-from archon.library.text import collapse_whitespace
+from archon.library.books.text import collapse_whitespace
 
 
 def test_collapse_whitespace_joins_runs_and_trims_ends() -> None:

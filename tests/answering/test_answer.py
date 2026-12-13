@@ -4,10 +4,17 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from archon.answering.answer import Answer, AskedQuestion, Coverage, Reference
+from archon.answering.answer import (
+    GENERAL_KNOWLEDGE_HEADING_LINE,
+    Answer,
+    AskedQuestion,
+    Coverage,
+    Reference,
+    join_answer_parts,
+)
 from archon.answering.sources import Source
-from archon.library.chunks import Chunk
-from archon.library.locations import Location
+from archon.library.books.chunks import Chunk
+from archon.library.books.locations import Location
 
 
 def make_location(chapter: str | None = "5. Replication") -> Location:
@@ -86,3 +93,34 @@ def test_asked_question_defaults_to_no_history_and_every_book() -> None:
 
     assert asked_question.history == ()
     assert asked_question.books is None
+
+
+def answer_with_text(text: str) -> Answer:
+    return Answer(text=text, references=[], coverage=Coverage.NOT_COVERED)
+
+
+def test_answer_without_general_knowledge_is_all_book_part() -> None:
+    answer = answer_with_text("Leaders replicate [1].")
+
+    assert answer.book_part == "Leaders replicate [1]."
+    assert answer.general_knowledge_part is None
+
+
+def test_answer_splits_at_general_knowledge_heading() -> None:
+    answer = answer_with_text(f"Book [1].\n\n{GENERAL_KNOWLEDGE_HEADING_LINE}\n\nGeneral.")
+
+    assert answer.book_part == "Book [1]."
+    assert answer.general_knowledge_part == "General."
+
+
+def test_answer_with_only_general_knowledge_has_empty_book_part() -> None:
+    answer = answer_with_text(f"{GENERAL_KNOWLEDGE_HEADING_LINE}\n\nGeneral.")
+
+    assert answer.book_part == ""
+    assert answer.general_knowledge_part == "General."
+
+
+def test_joined_parts_read_back() -> None:
+    answer = answer_with_text(join_answer_parts("Book [1].", "General."))
+
+    assert (answer.book_part, answer.general_knowledge_part) == ("Book [1].", "General.")

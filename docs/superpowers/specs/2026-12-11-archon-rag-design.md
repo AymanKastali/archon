@@ -17,6 +17,9 @@ readable code, without over-engineering.
   combines ideas across several books, with **numbered inline citations** and a
   **reference list at the bottom** (book, chapter, section, page range) so the
   owner can verify each claim.
+- Chats are saved: the sidebar lists past chats to reopen, rename or delete,
+  and follow-ups use the chat's earlier exchanges (chat UI spec:
+  `docs/superpowers/specs/2026-12-13-archon-chat-ui-design.md`).
 - Every RAG stage is present, real, and measurable: structure-aware parsing,
   chunking, dense + keyword (hybrid) retrieval, fusion, reranking, grounded
   generation, evaluation, tracing.
@@ -71,8 +74,9 @@ checked 2026-12-11) balanced against fit.
 | LLM | **Qwen3.5-9B** (`qwen3.5:9b`, Q4) on **Ollama**, thinking mode **off** |
 | Orchestration | **LangChain-core** components + a small **LangGraph** graph |
 | Answer format | Streamed Markdown with `[n]` citations, post-processed into a Pydantic `Answer` (see "Streaming and coverage") |
-| API | **FastAPI** `/ask`, Server-Sent Events |
-| UI | **Streamlit** chat (`st.chat_message`, streaming) |
+| API | **FastAPI** `/ask`, Server-Sent Events; `/chats` |
+| Chat storage | **SQLite** (standard-library `sqlite3`), one file owned by the API |
+| UI | **Streamlit** chat (`st.chat_message`, streaming, saved chats in the sidebar) |
 | Evaluation | **DeepEval** (faithfulness, answer relevancy, contextual precision/recall) with Ollama as judge, plus retrieval metrics hit-rate@k, MRR, nDCG@k |
 | Tracing | **Langfuse**, self-hosted via Docker Compose, LangChain callback |
 | Logging | **structlog**, Rich tracebacks; console or JSON lines on standard error |
@@ -185,34 +189,58 @@ Imports point down only. Modules on the same line never import each other.
 
 | Layer | Modules (under `src/archon/`) | May import |
 |---|---|---|
-| 1. Entry points | `api.py`, `ui.py`, `evaluation/`, `ingest.py` (`archon-ingest`) | every layer below |
-| 2. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, logs, settings |
-| 3. Library | `library/` | logs, settings |
-| 4. Logs | `logs.py` | settings |
-| 5. Settings | `settings.py` | nothing in Archon |
+| 1. Entry points | `entrypoints/`: `api.py`, `ui.py`, `ingest.py` (`archon-ingest`), `evaluation/` (independent of each other) | every layer below |
+| 2. Chats | `chats/` (`chat.py` models, `store.py` the `ChatStore` interface, `sqlite_store.py` its SQLite implementation) | every layer below |
+| 3. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, logs, settings |
+| 4. Library | `library/` | logs, settings |
+| 5. Logs | `logs.py` | settings |
+| 6. Settings | `settings.py` | nothing in Archon |
 
 Inside each package imports point down too:
 
 - `answering/`: `graph.py` → `prompts.py` | `assembly.py` | `services.py` →
-  `reranker.py` | `chat_model.py` | `events.py` → `answer.py` | `sources.py`.
-- `library/`: `ingestion.py` → `store.py` → `chunking.py` | `embedder.py` →
-  `book_structure.py` | `chunks.py` → `locations.py` → `books.py`.
+  `cross_encoder_reranker.py` → `reranker.py` | `chat_model.py` | `events.py` →
+  `answer.py` | `sources.py`.
+- `library/`: `services.py` → `ingestion.py` | `qdrant_store.py` |
+  `sentence_transformer_embedder.py` → `store.py` | `embedder.py` → `books/`.
+- `library/books/` (from a PDF to located chunks): `chunking.py` → `structure.py` |
+  `chunks.py` → `locations.py` → `files.py` → `text.py`.
+- `chats/`: `sqlite_store.py` → `store.py` → `chat.py`.
 
-import-linter enforces all of this. A broken contract is fixed by moving code,
+import-linter enforces all of this, including that only the builders
+(`library/services.py`, `answering/services.py`, the API for the chat store)
+import an implementation. A broken contract is fixed by moving code,
 never by loosening the contract.
 
 ### How code is written
 
+- **Each outside service sits behind an interface.** Code that stores, embeds,
+  reranks or keeps chats names a `typing.Protocol`; each implementation
+  inherits it explicitly, lives in its own module named after its technology,
+  and is built in one place from the settings. Another database or model
+  library is a new implementation that passes the interface's contract tests,
+  with no change to its callers.
+
+  | Interface | Implementation | Contract tests |
+  |---|---|---|
+  | `LibraryStore` (`library/store.py`) | `QdrantLibraryStore` (`library/qdrant_store.py`) | `tests/library/test_library_store_contract.py` |
+  | `TextEmbedder` (`library/embedder.py`) | `SentenceTransformerEmbedder` (`library/sentence_transformer_embedder.py`) | — |
+  | `Reranker` (`answering/reranker.py`) | `CrossEncoderReranker` (`answering/cross_encoder_reranker.py`) | — |
+  | `ChatStore` (`chats/store.py`) | `SqliteChatStore` (`chats/sqlite_store.py`) | `tests/chats/test_chat_store_contract.py` |
+
+  The chat model needs no interface of ours: LangChain's `BaseChatModel` is one.
+  Chunking needs none either: ingestion takes a plain `chunk_book` function.
 - **Each outside library is imported only by its wrapper.** The wrapper turns
   the library's types into Archon's (`Chunk`, `Candidate`, `Location`, …), so
   nothing above it sees the library.
 
   | Library | Wrapper |
   |---|---|
-  | pypdfium2 | `library/book_structure.py` |
-  | docling, docling-core | `library/chunking.py` |
-  | sentence-transformers | `library/embedder.py`, `answering/reranker.py` |
-  | qdrant-client | `library/store.py` |
+  | pypdfium2 | `library/books/structure.py` |
+  | docling, docling-core | `library/books/chunking.py` |
+  | sentence-transformers | `library/sentence_transformer_embedder.py`, `answering/cross_encoder_reranker.py` |
+  | qdrant-client | `library/qdrant_store.py` |
+  | sqlite3 (standard library) | `chats/sqlite_store.py` |
   | langchain-ollama | `answering/chat_model.py` |
   | langgraph | `answering/graph.py` |
   | langfuse | `tracing.py` |
@@ -232,22 +260,31 @@ never by loosening the contract.
   settings.log_format)` first,** right after `get_settings()`. Library and
   answering modules log events; unconfigured, structlog would print every
   one, debug included, on standard output.
-- **`build_answering_services(settings)`** in `answering/services.py` is the
-  one place that builds the store, embedder, reranker and chat model into an
-  `AnsweringServices`. The API and the evaluation call it; tests build
-  `AnsweringServices` from fakes.
+- **Builders pick the implementations.** `library/services.py` builds the text
+  embedder and the library store (`build_text_embedder`,
+  `connect_library_store`, and `connect_library_store_for_ingestion`, which also
+  creates or checks the store's index). `build_answering_services(settings)` in
+  `answering/services.py` uses them and adds the reranker and chat model into an
+  `AnsweringServices`; the API and the evaluation call it, `archon-ingest` calls
+  the library builders. Tests build `AnsweringServices` from fakes.
 - **Ablations are settings changes.** The evaluation builds the services once
   and gives each pipeline variant a copy with a changed `Settings`
   (`search_mode`, `rerank_enabled`). `answering/` has no variant-specific code.
 - **The UI talks to the API over HTTP only.** From `answering/` it imports only
-  `answer.py` and `events.py` (to read the stream), so the chat UI never loads
-  Docling, the models or Qdrant.
+  `answer.py` and `events.py` (to read the stream), and from `chats/` only
+  `chat.py`, so the chat UI never loads Docling, the models, Qdrant or the chat
+  database. The API owns the chats: it saves an exchange only once its answer
+  is final.
 
 ### Enforcement (import-linter, `pyproject.toml`)
 
-- A layers contract for `archon`, and one each for `answering/` and `library/`.
+- A layers contract for `archon`, and one each for `answering/`, `library/`,
+  `library/books/` and `chats/`; an independence contract for `entrypoints/`.
+- A protected contract that lets only the builders (`library/services.py`,
+  `answering/services.py`, and the API for the chat store) import the store,
+  embedder, reranker and chat store implementations.
 - A protected contract per wrapped library: only its wrapper may import it.
-- A forbidden contract that keeps `ui.py` away from the rest of `answering/`,
+- A forbidden contract that keeps `entrypoints/ui.py` away from the chat store, the rest of `answering/`,
   `library/` and `tracing.py`.
 
 Each contract is added by the plan task that creates its first module, because

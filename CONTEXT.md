@@ -37,6 +37,16 @@ meanings. If a new concept is hard to name, settle the name here first.
 | **General-knowledge section** | The clearly labeled part of an answer that is not from the books; never carries citations. | fallback, hallucination |
 | **Book part** | The part of an answer above the general-knowledge section; the only part whose citations become references. | cited part |
 
+## Chats
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **Chat** | A titled, saved conversation: the exchanges asked in it, in order. | conversation, thread, session |
+| **Exchange** | One question asked in a chat together with its final answer; the unit a chat saves. | turn (a chat turn is one message), message, entry |
+| **Chat turn** | One message of the history handed to answering: a question (`user`) or an answer's text (`assistant`). | exchange |
+| **Chat question** | A question as the chat UI sends it: the chat it is asked in, the question, and optionally the books. The API turns it into an asked question. | request |
+| **Chat title** | A chat's name in the sidebar: its first question, shortened, until the owner renames it. | name, label |
+
 ## Quality side
 
 | Term | Meaning | Avoid |
