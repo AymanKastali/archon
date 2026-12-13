@@ -101,7 +101,8 @@ every book was accepted. A book that cannot be read is reported, not fatal.
 ### Answering a question (LangGraph)
 
 1. **Condense**: if there is chat history, rewrite the follow-up into a
-   standalone question (one LLM call). Last N turns of history are kept.
+   standalone question (one LLM call). Last N turns of history are kept;
+   past answers are cut to their opening before they go to condense.
 2. **Retrieve**: Qdrant hybrid query (dense + BM25 prefetch, RRF fusion),
    ~20 candidates, optionally filtered to books the user selected in the UI.
    Twenty, not more: the reranker reads each in 1–2 s on CPU (measured), so

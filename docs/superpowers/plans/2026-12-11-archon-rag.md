@@ -283,16 +283,15 @@ Done by the same plan and spec as Task 9.
 
 ### Task 11: Prompts and chat model
 
-**Files:** Modify `pyproject.toml` (Import contracts: langchain-ollama); create `src/archon/answering/prompts.py`, `src/archon/answering/chat_model.py`, `tests/answering/test_prompts.py`, `tests/answering/test_chat_model.py`.
+Done by `docs/superpowers/plans/2026-12-13-archon-prompts.md` (spec: `docs/superpowers/specs/2026-12-13-archon-prompts-design.md`).
 
 **Interfaces:**
 - Produces:
-  - `condense_messages(question: str, history: Sequence[ChatTurn]) -> list[BaseMessage]` (`ChatTurn` from `answer.py`).
-  - `answer_messages(question: str, sources: Sequence[Source]) -> list[BaseMessage]` — system message carries the rules; sources rendered as `[n] {heading_path}\n{text}` blocks.
-  - `build_chat_model(model_name: str, base_url: str, context_window_tokens: int) -> BaseChatModel` → `ChatOllama(model=model_name, base_url=base_url, reasoning=False, num_ctx=context_window_tokens, temperature=0.2)`.
-- The answer system prompt must state: answer as a long, structured Markdown synthesis across sources; cite `[n]` after every claim taken from source *n*; never write book titles, chapters or page numbers; if the sources do not cover all or part of the question, say so and add a final section headed exactly `## General knowledge — not from your books` without citations; when no sources are given, write only that section. Wording otherwise left to the builder.
-
-- [ ] **Steps:** failing tests `test_answer_prompt_numbers_sources_and_names_heading`, `test_answer_prompt_with_no_sources_requests_general_section_only`, `test_condense_prompt_includes_history_turns`, `test_chat_model_has_reasoning_off_and_context_window`; FAIL → implement → gate PASS → commit `feat(answering): prompts and chat model`.
+  - `condense_messages(question: str, history: Sequence[ChatTurn]) -> list[BaseMessage]` (`ChatTurn` from `answer.py`). Turns are written as one `User:` / `Assistant:` transcript; assistant turns are cut to `ASSISTANT_TURN_CHARACTER_LIMIT = 1500` characters plus `…`.
+  - `answer_messages(question: str, sources: Sequence[Source]) -> list[BaseMessage]` — system message carries the rules; sources rendered as `[n] {heading_path}\n{text}` blocks, question last. With no sources: `Passages: none — the books have nothing on this question.`
+  - `build_chat_model(model_name: str, base_url: str, context_window_tokens: int) -> BaseChatModel` → `ChatOllama(model=model_name, base_url=base_url, reasoning=False, num_ctx=context_window_tokens, temperature=ANSWER_TEMPERATURE)` with `ANSWER_TEMPERATURE = 0.2`; building it contacts nothing.
+- The answer system prompt states: a long, structured Markdown synthesis across sources; cite `[n]` after every claim taken from source *n*, each on its own (`[1][3]`); never write book titles, chapters or page numbers; say what the sources do not cover and add a final section headed exactly `## General knowledge — not from your books` without citations; with no sources, write only that section.
+- Tests: the plan's four, plus source numbers not positions, the cut assistant turn, and `test_real_chat_model_answers_without_thinking` (integration; skipped when Ollama or the model is missing).
 
 ---
 

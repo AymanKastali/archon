@@ -163,6 +163,12 @@ type = "protected"
 protected_modules = ["qdrant_client"]
 allowed_importers = ["archon.library.store"]
 
+[[tool.importlinter.contracts]]
+name = "Only chat_model imports langchain-ollama"
+type = "protected"
+protected_modules = ["langchain_ollama"]
+allowed_importers = ["archon.answering.chat_model"]
+
 # Rich is reached only through structlog's traceback formatter, never imported directly;
 # import-linter cannot protect a module nothing imports.
 [[tool.importlinter.contracts]]
