@@ -12,24 +12,44 @@ if TYPE_CHECKING:
 
     from archon.answering.sources import Source
 
-# A citation such as [2] or [1, 3] on one line. The spaces before it are captured so that a removed
-# citation takes them along; at the start of a line, the spaces after it are captured instead, so a
-# removed citation keeps the line's indentation and leaves no space at its start.
+# A source number in a citation. Capped at six digits: a longer number cannot be a source, and
+# converting thousands of digits to an integer would fail.
+CITATION_NUMBER_REGEX = r"\d{1,6}"
+RANGE_DASHES = "-–"
+# One item of a citation: a source number, or a range of them such as 2-4 or 2–4.
+CITATION_ITEM_REGEX = (
+    rf"{CITATION_NUMBER_REGEX}(?:[ \t]*[{RANGE_DASHES}][ \t]*{CITATION_NUMBER_REGEX})?"
+)
+# A citation such as [2], [1, 3] or [2-4] on one line, not a Markdown link's text. The spaces
+# before it are captured so that a removed citation takes them along; at the start of a line, the
+# spaces after it are captured instead, so a removed citation keeps the line's indentation and
+# leaves no space at its start.
 CITATION_PATTERN = re.compile(
     r"(?P<line_start>^)?(?P<spaces_before>[ \t]*)"
-    r"\[[ \t]*(?P<numbers>\d+(?:[ \t]*,[ \t]*\d+)*)[ \t]*\]"
+    rf"\[[ \t]*(?P<items>{CITATION_ITEM_REGEX}(?:[ \t]*,[ \t]*{CITATION_ITEM_REGEX})*)[ \t]*\]"
+    r"(?!\()"
     r"(?(line_start)(?P<spaces_after>[ \t]*))",
     re.MULTILINE,
 )
-CITATION_NUMBER_SEPARATOR = ","
+CITATION_ITEM_SEPARATOR = ","
+RANGE_SEPARATOR_PATTERN = re.compile(f"[{RANGE_DASHES}]")
 NO_VALID_NUMBERS: frozenset[int] = frozenset()
 # A line that may be the general-knowledge heading: optional `#`–`####`, optional bold markers,
 # the words, and an optional trailing colon.
 HEADING_LINE_PATTERN = re.compile(
     r"^\s*(?:#{1,4}\s+)?(?P<bold>\*\*|__)?(?P<words>.+?):?(?(bold)(?P=bold)):?\s*$"
 )
+# A line opening a fenced code block: three or more backticks or tildes, after any indentation or
+# blockquote markers, so fences nested in lists and quotes count. Treating a line as code by
+# mistake only leaves its brackets alone; treating code as prose would corrupt it.
+OPENING_FENCE_PATTERN = re.compile(r"^[ \t>]*(?P<fence>`{3,}|~{3,})")
+# A line closing a fenced code block: a fence and nothing else, as in CommonMark.
+CLOSING_FENCE_PATTERN = re.compile(r"^[ \t>]*(?P<fence>`{3,}|~{3,})[ \t]*$")
+# An inline code span on one line: a run of backticks, closed by a run of the same length.
+INLINE_CODE_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)")
 DASH_PATTERN = re.compile(r"\s*[—–-]\s*")
 WHITESPACE_PATTERN = re.compile(r"\s+")
+LINE_BREAKS = "\r\n"
 PARAGRAPH_BREAK = "\n\n"
 GENERAL_KNOWLEDGE_HEADING_LINE = f"## {GENERAL_KNOWLEDGE_HEADING}"
 
@@ -52,20 +72,64 @@ def assemble_answer(text: str, sources: Sequence[Source]) -> Answer:
 
 
 def _split_at_general_knowledge_heading(text: str) -> tuple[str, str]:
-    """The text before the first general-knowledge heading line and the text after it; all of
-    the text and nothing when there is no such line."""
-    lines = text.splitlines(keepends=True)
-    for line_index, line in enumerate(lines):
-        if _is_general_knowledge_heading(line):
-            book_part = "".join(lines[:line_index])
-            general_part = "".join(lines[line_index + 1 :])
-            return book_part, general_part
-    return text, ""
+    """The text before the first general-knowledge heading line and the text after it, without
+    any repeat of the heading; all of the text and nothing when there is no such line. Lines in
+    fenced code blocks are never the heading."""
+    sections = _sections_between_headings(text)
+    book_part = sections[0]
+    general_sections = [section.strip(LINE_BREAKS) for section in sections[1:]]
+    general_part = PARAGRAPH_BREAK.join(section for section in general_sections if section.strip())
+    return book_part, general_part
+
+
+def _sections_between_headings(text: str) -> list[str]:
+    """The text cut at every general-knowledge heading line outside code, headings left out."""
+    sections: list[list[str]] = [[]]
+    for line in _markdown_lines(text):
+        is_heading = not line.is_in_code_block and _is_general_knowledge_heading(line.text)
+        if is_heading:
+            sections.append([])
+            continue
+        sections[-1].append(line.text)
+    return ["".join(section_lines) for section_lines in sections]
+
+
+def _markdown_lines(text: str) -> list[_MarkdownLine]:
+    """The text's lines, each with where it starts and whether it belongs to a fenced code block,
+    fences included. An unclosed fence runs to the end, as in CommonMark."""
+    markdown_lines: list[_MarkdownLine] = []
+    open_fence: str | None = None
+    line_start = 0
+    for line in text.splitlines(keepends=True):
+        opening_fence = OPENING_FENCE_PATTERN.match(line)
+        is_in_code_block = open_fence is not None or opening_fence is not None
+        markdown_lines.append(_MarkdownLine(line, line_start, is_in_code_block=is_in_code_block))
+        line_start += len(line)
+        if open_fence is None:
+            open_fence = opening_fence["fence"] if opening_fence else None
+            continue
+        if _closes(open_fence, line):
+            open_fence = None
+    return markdown_lines
+
+
+def _closes(open_fence: str, line: str) -> bool:
+    """Whether the line closes `open_fence`: a fence alone on its line, of the same character, at
+    least as long."""
+    closing_fence = CLOSING_FENCE_PATTERN.match(line)
+    if closing_fence is None:
+        return False
+    fence = closing_fence["fence"]
+    is_same_character = fence[0] == open_fence[0]
+    is_long_enough = len(fence) >= len(open_fence)
+    return is_same_character and is_long_enough
 
 
 def _is_general_knowledge_heading(line: str) -> bool:
-    """Whether the line says the heading's words, in any heading or bold markup and dash style."""
-    heading_line = HEADING_LINE_PATTERN.match(line)
+    """Whether the line says the heading's words, in any heading or bold markup and dash style,
+    ignoring citations on the line."""
+    line_without_citations = CITATION_PATTERN.sub("", line)
+    heading_line = HEADING_LINE_PATTERN.match(line_without_citations)
     if heading_line is None:
         return False
     return _normalized(heading_line["words"]) == NORMALIZED_GENERAL_KNOWLEDGE_HEADING
@@ -83,11 +147,16 @@ NORMALIZED_GENERAL_KNOWLEDGE_HEADING = _normalized(GENERAL_KNOWLEDGE_HEADING)
 
 def _rewrite_citations(part: str, valid_numbers: frozenset[int]) -> _CitedText:
     """The part with each citation narrowed to its valid numbers, one `[n]` marker each, and a
-    citation left with none removed."""
+    citation left with none removed. Brackets in code are left as they are."""
     cited_numbers: set[int] = set()
+    code_ranges = _code_ranges(part)
 
     def rewrite_one_citation(citation: re.Match[str]) -> str:
-        kept_numbers = _valid_numbers_in(citation["numbers"], valid_numbers)
+        opening_bracket_position = citation.end("spaces_before")
+        is_in_code = any(opening_bracket_position in code_range for code_range in code_ranges)
+        if is_in_code:
+            return citation.group()
+        kept_numbers = _valid_numbers_in(citation["items"], valid_numbers)
         cited_numbers.update(kept_numbers)
         spaces_after = citation["spaces_after"] or ""
         if kept_numbers:
@@ -101,11 +170,38 @@ def _rewrite_citations(part: str, valid_numbers: frozenset[int]) -> _CitedText:
     return _CitedText(text=rewritten, cited_numbers=frozenset(cited_numbers))
 
 
-def _valid_numbers_in(numbers: str, valid_numbers: frozenset[int]) -> list[int]:
+def _code_ranges(part: str) -> list[range]:
+    """The positions in the part taken by fenced code blocks and inline code spans."""
+    code_ranges: list[range] = []
+    for line in _markdown_lines(part):
+        if line.is_in_code_block:
+            code_ranges.append(line.positions)
+            continue
+        code_ranges += _inline_code_ranges(line)
+    return code_ranges
+
+
+def _inline_code_ranges(line: _MarkdownLine) -> list[range]:
+    """The positions in the whole text taken by the line's inline code spans."""
+    inline_code_spans = INLINE_CODE_PATTERN.finditer(line.text)
+    return [range(line.start + span.start(), line.start + span.end()) for span in inline_code_spans]
+
+
+def _valid_numbers_in(items: str, valid_numbers: frozenset[int]) -> list[int]:
     """The valid numbers of one citation, in the order written, each once."""
-    written_numbers = [int(number) for number in numbers.split(CITATION_NUMBER_SEPARATOR)]
-    kept_numbers = [number for number in written_numbers if number in valid_numbers]
+    kept_numbers: list[int] = []
+    for item in items.split(CITATION_ITEM_SEPARATOR):
+        kept_numbers += _valid_numbers_in_item(item, valid_numbers)
     return list(dict.fromkeys(kept_numbers))
+
+
+def _valid_numbers_in_item(item: str, valid_numbers: frozenset[int]) -> list[int]:
+    """The valid numbers a number or a range names; a range in either order, found among the
+    valid numbers so a huge range costs nothing."""
+    bounds = [int(bound) for bound in RANGE_SEPARATOR_PATTERN.split(item)]
+    lowest = min(bounds)
+    highest = max(bounds)
+    return [number for number in sorted(valid_numbers) if lowest <= number <= highest]
 
 
 def _markers_for(numbers: Iterable[int]) -> str:
@@ -155,6 +251,18 @@ def _coverage_of(*, has_citations: bool, has_general_part: bool) -> Coverage:
     if has_general_part:
         return Coverage.PARTIALLY_COVERED
     return Coverage.COVERED
+
+
+@dataclass(frozen=True)
+class _MarkdownLine:
+    text: str  # the line, with its line break
+    start: int  # the line's position in the whole text
+    is_in_code_block: bool
+
+    @property
+    def positions(self) -> range:
+        """The positions in the whole text the line takes."""
+        return range(self.start, self.start + len(self.text))
 
 
 @dataclass(frozen=True)

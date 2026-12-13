@@ -185,3 +185,121 @@ def test_uncited_text_above_empty_heading_becomes_general_knowledge() -> None:
 
     assert answer.text == f"{HEADING}\n\nPaxos is older."
     assert answer.coverage == Coverage.NOT_COVERED
+
+
+@pytest.mark.parametrize("citation", ["[2-4]", "[2–4]", "[2 - 4]"])
+def test_citation_ranges_are_expanded(citation: str) -> None:
+    answer = assemble_answer(f"Quorums {citation}.", make_sources(5))
+
+    assert answer.text == "Quorums [2][3][4]."
+    assert cited_numbers(answer) == [2, 3, 4]
+
+
+def test_huge_and_reversed_ranges_keep_only_source_numbers() -> None:
+    answer = assemble_answer("A [1-999999]. B [3-2].", make_sources(3))
+
+    assert answer.text == "A [1][2][3]. B [2][3]."
+
+
+def test_repeated_numbers_in_one_citation_appear_once() -> None:
+    answer = assemble_answer("Raft [1, 1, 2-3, 2].", make_sources(3))
+
+    assert answer.text == "Raft [1][2][3]."
+
+
+def test_brackets_in_code_are_not_citations() -> None:
+    text = "Index [1].\n\n```python\nitems[1] = buffer[0, 2]\n```\n\nUse `buffer[9]` [2]."
+
+    answer = assemble_answer(text, make_sources(2))
+
+    assert answer.text == text
+    assert cited_numbers(answer) == [1, 2]
+
+
+def test_double_backtick_code_span_is_not_a_citation() -> None:
+    text = "Use ``a[1]`b`` here [2]."
+
+    answer = assemble_answer(text, make_sources(2))
+
+    assert answer.text == text
+    assert cited_numbers(answer) == [2]
+
+
+def test_unclosed_fence_runs_to_the_end() -> None:
+    text = "Raft [1].\n\n```\ncode[9]\nmore [2]"
+
+    answer = assemble_answer(text, make_sources(2))
+
+    assert answer.text == text
+    assert cited_numbers(answer) == [1]
+
+
+def test_markdown_link_text_is_not_a_citation() -> None:
+    text = "See [1](https://raft.github.io) and Raft [2]."
+
+    answer = assemble_answer(text, make_sources(2))
+
+    assert answer.text == text
+    assert cited_numbers(answer) == [2]
+
+
+def test_repeated_heading_appears_once() -> None:
+    text = f"Raft [1].\n\n{HEADING}\n\nPaxos.\n\n{HEADING}\n\nZab."
+
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == f"Raft [1].\n\n{HEADING}\n\nPaxos.\n\nZab."
+
+
+def test_heading_inside_code_block_does_not_split() -> None:
+    text = f"Raft [1].\n\n```\n{HEADING}\n```"
+
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == text
+    assert answer.coverage == Coverage.COVERED
+
+
+def test_citation_on_the_heading_line_is_still_the_heading() -> None:
+    answer = assemble_answer(f"Raft [1].\n\n{HEADING} [2]\n\nPaxos.", make_sources(2))
+
+    assert answer.text == f"Raft [1].\n\n{HEADING}\n\nPaxos."
+    assert cited_numbers(answer) == [1]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Steps [1]:\n\n- step\n\n    ```python\n    x = items[0]\n    ```",
+        "Quote [1]:\n\n> ```\n> items[9]\n> ```",
+    ],
+    ids=["list-indented", "blockquoted"],
+)
+def test_nested_fence_is_code(text: str) -> None:
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == text
+
+
+def test_fence_line_with_info_string_does_not_close_the_block() -> None:
+    text = "Raft [1].\n\n```\ncode\n```js\nitems[9]\n```"
+
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == text
+
+
+def test_overlong_number_is_not_a_citation() -> None:
+    text = "Raft [1]. Hash [" + "9" * 5000 + "]."
+
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == text
+
+
+def test_text_after_repeated_heading_keeps_its_indentation() -> None:
+    text = f"Raft [1].\n\n{HEADING}\n\nPaxos.\n\n{HEADING}\n    indented line"
+
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == f"Raft [1].\n\n{HEADING}\n\nPaxos.\n\n    indented line"
