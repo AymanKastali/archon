@@ -37,9 +37,16 @@ check: ## Every hook on all files, commit and push stages: exactly what CI runs
 	uv run prek run --all-files --show-diff-on-failure --hook-stage pre-commit
 	uv run prek run --all-files --show-diff-on-failure --hook-stage pre-push
 
-audit: ## Scan the locked dependencies for known vulnerabilities
-	uv export --locked --all-groups --no-emit-project --format requirements.txt \
-		| uvx pip-audit@2.10.1 --strict --disable-pip --requirement /dev/stdin
+# The audit is the one check that asks the network (PyPI's vulnerability data). PyPI sometimes
+# answers slowly, so each request may wait longer than pip-audit's 15-second default, and a failed
+# run is tried once more before the audit fails.
+AUDIT_TIMEOUT_SECONDS := 60
+AUDIT_COMMAND := uv export --locked --all-groups --no-emit-project --format requirements.txt \
+	| uvx pip-audit@2.10.1 --strict --disable-pip --timeout $(AUDIT_TIMEOUT_SECONDS) --requirement /dev/stdin
+
+audit: ## Scan the locked dependencies for known vulnerabilities (retried once if PyPI fails)
+	$(AUDIT_COMMAND) \
+		|| { echo "audit: failed (vulnerability found or PyPI unreachable); running once more"; $(AUDIT_COMMAND); }
 
 ingest: ## Index the books in the books folder
 	uv run archon-ingest
