@@ -1,0 +1,76 @@
+import dataclasses
+import json
+
+import pytest
+from pydantic import ValidationError
+
+from archon.answering.answer import Answer, Coverage, Reference
+from archon.answering.sources import Source
+from archon.library.chunks import Chunk
+from archon.library.locations import Location
+
+
+def make_location(chapter: str | None = "5. Replication") -> Location:
+    return Location(
+        book_title="DDIA",
+        page_start=170,
+        page_end=172,
+        printed_page_start="151",
+        printed_page_end="153",
+        chapter=chapter,
+    )
+
+
+def make_answer() -> Answer:
+    return Answer(
+        text="Leaders replicate [1][2].\n\n## General knowledge — not from your books\n\nAlso…",
+        references=[
+            Reference(number=1, location=make_location()),
+            Reference(number=2, location=make_location(chapter=None)),
+        ],
+        coverage=Coverage.PARTIALLY_COVERED,
+    )
+
+
+def test_answer_round_trips_through_json() -> None:
+    answer = make_answer()
+
+    round_tripped = Answer.model_validate_json(answer.model_dump_json())
+
+    assert round_tripped == answer
+
+
+def test_reference_label_comes_from_location() -> None:
+    reference = Reference(number=1, location=make_location())
+
+    dumped = json.loads(reference.model_dump_json())
+
+    assert dumped["label"] == "DDIA — 5. Replication, pp. 151–153"
+
+
+def test_answer_is_frozen() -> None:
+    answer = make_answer()
+
+    with pytest.raises(ValidationError):
+        answer.text = "changed"  # ty: ignore[invalid-assignment]
+
+
+def test_coverage_values_are_the_words_the_ui_shows() -> None:
+    assert [coverage.value for coverage in Coverage] == [
+        "covered",
+        "partially covered",
+        "not covered",
+    ]
+
+
+def test_source_holds_its_number_and_chunk() -> None:
+    location = make_location()
+    chunk = Chunk(
+        text="Leaders replicate.", heading_path=location.heading_path(), location=location
+    )
+
+    source = Source(number=1, chunk=chunk)
+
+    assert (source.number, source.chunk) == (1, chunk)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        source.number = 2  # ty: ignore[invalid-assignment]

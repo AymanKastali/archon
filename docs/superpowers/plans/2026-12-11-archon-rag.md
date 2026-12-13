@@ -263,39 +263,21 @@ Done by `docs/superpowers/plans/2026-12-12-archon-ingestion.md` (spec: `docs/sup
 
 ### Task 9: Answer model
 
-**Files:** Create `src/archon/answering/answer.py`, `src/archon/answering/sources.py`, `tests/answering/test_answer.py`.
+Done by `docs/superpowers/plans/2026-12-13-archon-answer.md` (spec: `docs/superpowers/specs/2026-12-13-archon-answer-design.md`).
 
 **Interfaces:**
-- Produces (Pydantic, frozen):
-  - `sources.py`: `class Source(BaseModel): number: int; chunk: Chunk` (`Chunk`/`Location` are dataclasses; use `ConfigDict(arbitrary_types_allowed=True)` or Pydantic dataclass support). Kept out of `answer.py` so the UI, which imports `answer.py`, never pulls in the store or Docling; `Chunk` itself lives in the Docling-free `chunks.py`.
-  - `answer.py`: `GENERAL_KNOWLEDGE_HEADING = "General knowledge — not from your books"` (shared by prompts and assembly, which may not import each other); `class ChatTurn(BaseModel): role: Literal["user", "assistant"]; content: str`;
-  - `class Reference(BaseModel): number: int; location: Location; label: str`.
-  - `class Coverage(StrEnum): COVERED = "covered"; PARTIALLY_COVERED = "partially covered"; NOT_COVERED = "not covered"`.
-  - `class Answer(BaseModel): text: str; references: list[Reference]; coverage: Coverage`.
-- `Answer.model_dump_json()` must round-trip (it travels in the SSE `final` event).
-
-- [ ] **Steps:** failing test `test_answer_round_trips_through_json`; FAIL → implement → gate PASS → commit `feat(answering): answer model`.
+- Produces: `sources.py`: frozen dataclass `Source(number: int, chunk: Chunk)` (a dataclass like `Candidate`, since it never crosses JSON; kept out of `answer.py` so the UI never reaches the store). `answer.py`: `GENERAL_KNOWLEDGE_HEADING = "General knowledge — not from your books"` (shared by prompts and assembly, which may not import each other); frozen Pydantic `Answer(text, references: list[Reference], coverage: Coverage)`, `Reference(number, location: Location)` with `label` a computed field from `location.label()` (in the JSON, never stored), `Coverage` (`covered`, `partially covered`, `not covered`), `ChatTurn(role: Literal["user", "assistant"], content)`.
+- `Answer.model_dump_json()` round-trips (it travels in the SSE `final` event).
 
 ---
 
 ### Task 10: Answer assembly (citations, references, coverage)
 
-**Files:** Create `src/archon/answering/assembly.py`, `tests/answering/test_assembly.py`.
+Done by the same plan and spec as Task 9.
 
 **Interfaces:**
-- Consumes: `Source`, `Reference`, `Coverage`, `Answer`, `GENERAL_KNOWLEDGE_HEADING`.
-- Produces: `assemble_answer(text: str, sources: Sequence[Source]) -> Answer`.
-- Algorithm (the tests pin it):
-  1. Find the general-knowledge heading line: a Markdown heading (`#`–`####`) or bold line whose text, lowercased with `—`/`–`/`-` normalized, equals the heading. Split into *book part* and *general part*.
-  2. Citations match `\[(\d+(?:\s*,\s*\d+)*)\]`. In the book part, rewrite each match keeping only valid numbers (`1..len(sources)`) as separate markers (`[1, 3]` → `[1][3]`); remove the match if none remain. In the general part, remove all citation matches.
-  3. Normalize the heading line to `## General knowledge — not from your books`.
-  4. If the book part has no valid citation and there is no heading, the whole text becomes the general part under the heading (anti-goal: unmarked general knowledge).
-  5. References: one per distinct cited number, ascending, from `sources[n-1].chunk.location`.
-  6. Coverage: citations and no general part → covered; both → partially covered; general part only → not covered.
-
-- [ ] **Step 1: Write failing tests:** `test_cited_answer_is_covered_with_references_in_order`, `test_grouped_citations_are_split` (`[1, 3]` → `[1][3]`), `test_out_of_range_citations_are_dropped` (`[0]`, `[9]` with 6 sources), `test_citations_inside_general_section_are_stripped`, `test_partial_coverage`, `test_general_only_is_not_covered`, `test_heading_variants_are_recognized` (parametrize: `## General Knowledge - not from your books`, `**General knowledge – not from your books**`, `### general knowledge — not from your books`), `test_uncited_unlabeled_text_is_wrapped_as_general_knowledge`, `test_reference_label_comes_from_location`.
-- [ ] **Step 2–4:** FAIL → implement → gate PASS.
-- [ ] **Step 5: Commit** `feat(answering): assemble answers with citations, references and coverage`.
+- Produces: `assemble_answer(text: str, sources: Sequence[Source]) -> Answer`, pure (no I/O, settings or logging).
+- Rules: the first line saying the heading's words (any `#`–`####` or bold markup, dash style, trailing colon) splits the text into the book part and the general part; later such lines go. In the book part, citations keep only numbers some source has, each as its own marker (`[1, 3]` → `[1][3]`, `[2-4]` → `[2][3][4]`), and a citation left with none is removed with its separating spaces; in the general part every citation goes. Brackets in code blocks, inline code and Markdown link text are never citations. With no valid citation and no general part, the whole text becomes the general part. The heading is always written `## General knowledge — not from your books`. References: one per cited number, ascending, never renumbered. Coverage: citations only → covered; both → partially covered; otherwise not covered. Empty text → `Answer("", [], not covered)`.
 
 ---
 
@@ -367,7 +349,7 @@ Done by `docs/superpowers/plans/2026-12-12-archon-ingestion.md` (spec: `docs/sup
 **Interfaces:**
 - Consumes: `/ask`, `/books`, `Answer`, `ChatTurn`, event models, `Settings.api_url`. Imports from `answering/` only `answer.py` and `events.py`.
 - Produces: `read_answer_events(lines: Iterable[str]) -> Iterator[AnswerEvent]` (pure SSE parser over `event:`/`data:` lines; testable) and the Streamlit script.
-- UI: sidebar multiselect of books (all by default; filter sent only when narrowed); `st.chat_message` history kept in `st.session_state`; while streaming, an `st.status` shows the current stage and a placeholder grows with tokens; on `final`, render the answer text, then a "References" list (`[n] label`), and a coverage badge (*covered* / *partially covered* / *not covered*); on `error`, `st.error(message)`. History sent to the API is the last `history_turns` turns.
+- UI: sidebar multiselect of books (all by default; filter sent only when narrowed); `st.chat_message` history kept in `st.session_state`; while streaming, an `st.status` shows the current stage and a placeholder grows with tokens; on `final`, replace the streamed text with `Answer.text` (the assembled text, with citations checked), then a "References" list (`[n] label`), and a coverage badge (*covered* / *partially covered* / *not covered*); on `error`, `st.error(message)`. History sent to the API is the last `history_turns` turns.
 
 - [ ] **Steps:** failing tests `test_read_answer_events_parses_all_event_types`, `test_read_answer_events_ignores_keepalive_comments`, and an `AppTest` test `test_error_event_is_shown` (API mocked with `respx` or monkeypatched `httpx.stream`; add `respx` to the test group only if used); FAIL → implement → gate PASS → manual check: `uv run fastapi run src/archon/api.py` + `uv run streamlit run src/archon/ui.py`, ask a real question, see streaming text, references, coverage → commit `feat: Streamlit chat`.
 

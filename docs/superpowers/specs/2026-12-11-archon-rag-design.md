@@ -220,8 +220,8 @@ never by loosening the contract.
   langchain-core is not wrapped: `BaseChatModel` and its messages are the
   provider-neutral interface this spec asks for, so `answering/` uses them
   directly.
-- **Models are immutable and do no I/O:** `Location`, `Chunk`, `Candidate`
-  (frozen dataclasses); `Source`, `Reference`, `Answer`, `ChatTurn` and the
+- **Models are immutable and do no I/O:** `Location`, `Chunk`, `Candidate`,
+  `Source` (frozen dataclasses); `Reference`, `Answer`, `ChatTurn` and the
   stream events (frozen Pydantic models).
 - **Only entry points call `get_settings()`.** Wrappers take plain values
   (model name, device, URL), never `Settings`. Inside `answering/`, the

@@ -34,6 +34,7 @@ meanings. If a new concept is hard to name, settle the name here first.
 | **Answer** | The model's synthesized text plus its references. | response, completion |
 | **Coverage** | Whether the sources cover the question: *covered*, *partially covered*, *not covered*. | grounded flag |
 | **General-knowledge section** | The clearly labeled part of an answer that is not from the books; never carries citations. | fallback, hallucination |
+| **Book part** | The part of an answer above the general-knowledge section; the only part whose citations become references. | cited part |
 
 ## Quality side
 
