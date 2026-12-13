@@ -34,29 +34,37 @@ CITATION_PATTERN = re.compile(
 CITATION_ITEM_SEPARATOR = ","
 RANGE_SEPARATOR_PATTERN = re.compile(f"[{RANGE_DASHES}]")
 NO_VALID_NUMBERS: frozenset[int] = frozenset()
-# A line that may be the general-knowledge heading: optional `#`–`####`, optional bold markers,
-# the words, and an optional trailing colon.
+# The markup a general-knowledge heading line may carry before its words.
+QUOTE_MARKERS_REGEX = r"(?:>\s*)*"
+LIST_MARKER_REGEX = r"(?:(?:[-*+]|\d+[.)])\s+)?"
+HEADING_MARKER_REGEX = r"(?:#{1,4}\s+)?"
+# A line that may be the general-knowledge heading: that markup, optional bold markers around the
+# words, and an optional trailing colon.
 HEADING_LINE_PATTERN = re.compile(
-    r"^\s*(?:#{1,4}\s+)?(?P<bold>\*\*|__)?(?P<words>.+?):?(?(bold)(?P=bold)):?\s*$"
+    rf"^\s*{QUOTE_MARKERS_REGEX}{LIST_MARKER_REGEX}{HEADING_MARKER_REGEX}"
+    r"(?P<bold>\*\*|__)?(?P<words>.+?):?(?(bold)(?P=bold)):?\s*$"
 )
 # A line opening a fenced code block: three or more backticks or tildes, after any indentation or
-# blockquote markers, so fences nested in lists and quotes count. Treating a line as code by
-# mistake only leaves its brackets alone; treating code as prose would corrupt it.
-OPENING_FENCE_PATTERN = re.compile(r"^[ \t>]*(?P<fence>`{3,}|~{3,})")
+# blockquote markers, so fences nested in lists and quotes count. As in CommonMark, a backtick
+# fence's line holds no other backtick, so a line starting with inline code like ```x``` is prose.
+OPENING_FENCE_PATTERN = re.compile(r"^[ \t>]*(?P<fence>`{3,}(?=[^`]*$)|~{3,})")
 # A line closing a fenced code block: a fence and nothing else, as in CommonMark.
 CLOSING_FENCE_PATTERN = re.compile(r"^[ \t>]*(?P<fence>`{3,}|~{3,})[ \t]*$")
 # An inline code span on one line: a run of backticks, closed by a run of the same length.
 INLINE_CODE_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)")
 DASH_PATTERN = re.compile(r"\s*[—–-]\s*")
 WHITESPACE_PATTERN = re.compile(r"\s+")
-LINE_BREAKS = "\r\n"
+LINE_BREAK = "\n"
+WINDOWS_LINE_BREAK = "\r\n"
+OLD_MAC_LINE_BREAK = "\r"
 PARAGRAPH_BREAK = "\n\n"
 GENERAL_KNOWLEDGE_HEADING_LINE = f"## {GENERAL_KNOWLEDGE_HEADING}"
 
 
 def assemble_answer(text: str, sources: Sequence[Source]) -> Answer:
     """The answer the owner sees, from the chat model's raw `text` and the sources it was given."""
-    book_part, general_part = _split_at_general_knowledge_heading(text)
+    plain_text = _with_plain_line_breaks(text)
+    book_part, general_part = _split_at_general_knowledge_heading(plain_text)
     source_numbers = frozenset(source.number for source in sources)
     cited_book_part = _rewrite_citations(book_part, source_numbers)
     general_text = _remove_citations(general_part).strip()
@@ -71,13 +79,19 @@ def assemble_answer(text: str, sources: Sequence[Source]) -> Answer:
     )
 
 
+def _with_plain_line_breaks(text: str) -> str:
+    """The text with Windows and old Mac line breaks as `\\n`, the only break the steps expect."""
+    without_windows_line_breaks = text.replace(WINDOWS_LINE_BREAK, LINE_BREAK)
+    return without_windows_line_breaks.replace(OLD_MAC_LINE_BREAK, LINE_BREAK)
+
+
 def _split_at_general_knowledge_heading(text: str) -> tuple[str, str]:
     """The text before the first general-knowledge heading line and the text after it, without
     any repeat of the heading; all of the text and nothing when there is no such line. Lines in
     fenced code blocks are never the heading."""
     sections = _sections_between_headings(text)
     book_part = sections[0]
-    general_sections = [section.strip(LINE_BREAKS) for section in sections[1:]]
+    general_sections = [section.strip(LINE_BREAK) for section in sections[1:]]
     general_part = PARAGRAPH_BREAK.join(section for section in general_sections if section.strip())
     return book_part, general_part
 
@@ -142,6 +156,7 @@ def _normalized(words: str) -> str:
     return WHITESPACE_PATTERN.sub(" ", with_one_dash_style).strip()
 
 
+# Defined here, not with the other constants, because it needs `_normalized` above.
 NORMALIZED_GENERAL_KNOWLEDGE_HEADING = _normalized(GENERAL_KNOWLEDGE_HEADING)
 
 

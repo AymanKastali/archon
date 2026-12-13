@@ -303,3 +303,41 @@ def test_text_after_repeated_heading_keeps_its_indentation() -> None:
     answer = assemble_answer(text, make_sources(1))
 
     assert answer.text == f"Raft [1].\n\n{HEADING}\n\nPaxos.\n\n    indented line"
+
+
+def test_windows_line_endings_are_read_as_line_breaks() -> None:
+    text = (
+        "Intro [1].\r\n```py\r\nx = a[1]\r\n```\r\nAfter [2, 9].\r\n\r\n"
+        "## General knowledge — not from your books\r\nGK [3].\r\n"
+    )
+
+    answer = assemble_answer(text, make_sources(3))
+
+    assert answer.text == f"Intro [1].\n```py\nx = a[1]\n```\nAfter [2].\n\n{HEADING}\n\nGK."
+    assert cited_numbers(answer) == [1, 2]
+    assert answer.coverage == Coverage.PARTIALLY_COVERED
+
+
+def test_line_starting_with_inline_triple_backticks_is_not_a_fence() -> None:
+    text = f"```x``` is a call [9].\nMore [1].\n{HEADING}\nGK [2]."
+
+    answer = assemble_answer(text, make_sources(1))
+
+    assert answer.text == f"```x``` is a call.\nMore [1].\n\n{HEADING}\n\nGK."
+    assert cited_numbers(answer) == [1]
+
+
+@pytest.mark.parametrize(
+    "heading_line",
+    [
+        "> ## General knowledge — not from your books",
+        "- **General knowledge — not from your books**",
+        "1. General knowledge — not from your books",
+    ],
+    ids=["quoted", "bulleted", "numbered"],
+)
+def test_heading_inside_a_quote_or_list_item_is_recognized(heading_line: str) -> None:
+    answer = assemble_answer(f"Raft [1].\n\n{heading_line}\n\nPaxos [1].", make_sources(1))
+
+    assert answer.text == f"Raft [1].\n\n{HEADING}\n\nPaxos."
+    assert answer.coverage == Coverage.PARTIALLY_COVERED

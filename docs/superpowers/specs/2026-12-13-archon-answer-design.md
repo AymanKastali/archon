@@ -150,6 +150,11 @@ A line is the heading when, after removing its markup, its text matches
   words, and a whole line matching them is unambiguous. The model sometimes
   drops the markup.
 
+Quote markers (`>`) and a list marker (`-`, `*`, `+`, `1.`, `1)`) before the heading
+are removed too: left unrecognized, the general part would pass as cited book
+text. Windows (`\r\n`) and old Mac (`\r`) line breaks are read as `\n` before
+any step. *(Both made during the final review.)*
+
 Only the first such line splits the text. A later line that also matches is
 removed, so the answer shows one heading. Citations on a heading line do not
 stop it being the heading. Lines inside fenced code blocks are
@@ -173,9 +178,11 @@ Not citations:
   code span (`` `…` ``, closed by a run of as many backticks, on one line).
   Backend books are full of `items[0]` and `buffer[1, 2]`; turning those into
   citations would corrupt code. A fence counts after any indentation or `>`
-  quote markers, so fences nested in lists and quotes are code: reading prose
-  as code by mistake only leaves its brackets alone, while reading code as
-  prose would corrupt it. A block closes only on a fence alone on its line
+  quote markers, so fences nested in lists and quotes are code. As in
+  CommonMark, a backtick fence's line holds no other backtick, so a line that
+  starts with inline code like ```` ```x``` ```` is prose; a line wrongly read
+  as an opening fence would hide the rest of the answer from assembly. A block
+  closes only on a fence alone on its line
   (```` ```js ```` inside a block does not close it); an unclosed fence runs
   to the end of the text, as in CommonMark. *(Made during implementation.)*
 - a Markdown link's text, `[1](https://…)`.
