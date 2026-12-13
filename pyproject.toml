@@ -53,6 +53,7 @@ test = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
+    "respx>=0.23.1",
 ]
 
 [tool.uv]
@@ -106,17 +107,18 @@ include_external_packages = true
 # names a module that does not exist yet fails, so each one is added by the plan
 # task that creates its first module (plan: "Import contracts").
 
-# Dependency direction: entry points -> answering | tracing -> library -> logs -> settings.
+# Dependency direction: entry points -> chats -> answering | tracing -> library -> logs -> settings.
 # Each line may import only from the lines below it; names on one line (split
 # by |) are independent and never import each other. Layers in parentheses are
 # optional until the module exists. Exhaustive: a new top-level module must be
 # placed here, or the check fails.
 [[tool.importlinter.contracts]]
-name = "Dependencies point down: entry points, answering | tracing, library, logs, settings"
+name = "Dependencies point down: entry points, chats, answering | tracing, library, logs, settings"
 type = "layers"
 containers = ["archon"]
 layers = [
     "(api) | (ui) | (evaluation) | (ingest)",
+    "(chats)",
     "(answering) | (tracing)",
     "(library)",
     "(logs)",
@@ -184,6 +186,25 @@ name = "Only tracing imports langfuse"
 type = "protected"
 protected_modules = ["langfuse"]
 allowed_importers = ["archon.tracing"]
+
+# The UI reads the stream and nothing else (forbidden contracts also catch indirect imports).
+[[tool.importlinter.contracts]]
+name = "The UI imports only the answer and event models from answering, and no chat store"
+type = "forbidden"
+source_modules = ["archon.ui"]
+forbidden_modules = [
+    "archon.answering.graph", "archon.answering.services", "archon.answering.prompts",
+    "archon.answering.assembly", "archon.answering.sources", "archon.answering.reranker",
+    "archon.answering.chat_model", "archon.chats.store", "archon.library.chunking",
+    "archon.library.embedder", "archon.library.store", "archon.library.ingestion",
+    "archon.tracing",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only the chat store imports sqlite3"
+type = "protected"
+protected_modules = ["sqlite3"]
+allowed_importers = ["archon.chats.store"]
 
 [[tool.importlinter.contracts]]
 name = "Only api imports fastapi"

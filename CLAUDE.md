@@ -29,7 +29,7 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
 ## Workflow
 
 - **One spec and plan per group of parent-plan tasks**, not one per task. The
-  remaining groups: 12–14 (answering graph, tracing, API), 15 (UI), 16–18
+  remaining groups: 15 (UI, saved chats), 16–18
   (evaluation), 19 (containers, README).
 - **One PR per group, one commit per PR where practical**, with one
   clean-code review of the whole change before that commit.
@@ -56,7 +56,7 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
 - **Settings** come from one pydantic-settings class reading `.env`;
   `.env.example` documents every key.
 - **Dependencies point down:** entry points (`api`, `ui`, `evaluation`,
-  `ingest`) → `answering` | `tracing` → `library` → `logs` → `settings`, enforced by
+  `ingest`) → `chats` → `answering` | `tracing` → `library` → `logs` → `settings`, enforced by
   import-linter (`[tool.importlinter]` in `pyproject.toml`). A new top-level
   module gets a layer there; fix a broken contract by moving code, not by
   loosening it. The spec's "Code architecture" holds the rest: each outside

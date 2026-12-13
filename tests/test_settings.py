@@ -23,6 +23,7 @@ DEFAULTS = [
     ("rerank_enabled", True),
     ("judge_model", "qwen3.5:9b"),
     ("api_url", "http://localhost:8000"),
+    ("chat_database_path", Path("data/archon.db")),
     ("log_level", "info"),
     ("log_format", "console"),
     ("langfuse_public_key", None),

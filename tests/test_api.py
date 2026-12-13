@@ -6,20 +6,28 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
+from archon import api
+from archon.answering.answer import ChatTurn
 from archon.answering.services import AnsweringServices
 from archon.api import create_app
+from archon.chats.store import ChatNotFoundError, ChatStore, ChatStoreError
 from archon.library.store import LibraryUnreachableError
 from archon.settings import Settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
+    from pathlib import Path
 
     from langchain_core.language_models import BaseChatModel
 
+    from archon.answering.answer import Answer, AskedQuestion
     from archon.library.store import Candidate
     from tests.conftest import FakeEmbedder, FakeReranker
 
 ANSWER_TEXT = "Leaders replicate their log."
+QUESTION = "How does replication work?"
+UNKNOWN_CHAT_ID = 999
+DATABASE_DOWN = "The chat database at /nowhere/archon.db cannot be used: disk I/O error"
 LIBRARY_UNREACHABLE = (
     "The library is not reachable at http://localhost:6333; "
     "start Qdrant with: docker compose up -d qdrant"
@@ -71,10 +79,47 @@ def make_services(
     )
 
 
+class ChatDeletedWhileAnsweringStore(ChatStore):
+    """A chat store whose chats disappear before an exchange can be saved."""
+
+    def save_exchange(self, chat_id: int, question: str, answer: Answer) -> None:
+        del question, answer  # nothing is saved
+        message = f"There is no chat {chat_id}; it may have been deleted."
+        raise ChatNotFoundError(message)
+
+
+class DatabaseDownStore(ChatStore):
+    """A chat store whose file can no longer be written or read once chats exist."""
+
+    def save_exchange(self, chat_id: int, question: str, answer: Answer) -> None:
+        del chat_id, question, answer  # nothing is saved
+        raise ChatStoreError(DATABASE_DOWN)
+
+    def list_chats(self) -> list[Any]:
+        raise ChatStoreError(DATABASE_DOWN)
+
+
 @pytest.fixture
-def client(fake_embedder: FakeEmbedder, fake_reranker: FakeReranker) -> Iterator[TestClient]:
-    with TestClient(create_app(make_services(fake_embedder, fake_reranker))) as test_client:
+def chat_store(tmp_path: Path) -> ChatStore:
+    return ChatStore(tmp_path / "archon.db")
+
+
+@pytest.fixture
+def client(
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, chat_store: ChatStore
+) -> Iterator[TestClient]:
+    app = create_app(make_services(fake_embedder, fake_reranker), chat_store)
+    with TestClient(app) as test_client:
         yield test_client
+
+
+def new_chat_id(client: TestClient) -> int:
+    return client.post("/chats").json()["id"]
+
+
+def ask(client: TestClient, chat_id: int, question: str = QUESTION) -> list[tuple[str, Any]]:
+    response = client.post("/ask", json={"chat_id": chat_id, "question": question})
+    return server_sent_events(response.text)
 
 
 def server_sent_events(body: str) -> list[tuple[str, dict[str, Any]]]:
@@ -87,7 +132,7 @@ def server_sent_events(body: str) -> list[tuple[str, dict[str, Any]]]:
 
 
 def test_ask_streams_stage_token_final_events(client: TestClient) -> None:
-    response = client.post("/ask", json={"question": "How does replication work?"})
+    response = client.post("/ask", json={"chat_id": new_chat_id(client), "question": QUESTION})
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -98,31 +143,31 @@ def test_ask_streams_stage_token_final_events(client: TestClient) -> None:
 
 
 def test_events_carry_their_kind_as_sse_event_name(client: TestClient) -> None:
-    response = client.post("/ask", json={"question": "How does replication work?"})
-
-    events = server_sent_events(response.text)
+    events = ask(client, new_chat_id(client))
     assert all(name == data["kind"] for name, data in events)
     _, final = events[-1]
     assert final["answer"]["coverage"] == "not covered"  # the library is empty
 
 
 def test_ask_rejects_empty_question(client: TestClient) -> None:
-    assert client.post("/ask", json={"question": ""}).status_code == 422
+    response = client.post("/ask", json={"chat_id": new_chat_id(client), "question": ""})
+
+    assert response.status_code == 422
 
 
 def test_books_lists_indexed_titles(
-    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, chat_store: ChatStore
 ) -> None:
     services = make_services(fake_embedder, fake_reranker, FakeStore(["Raft", "DDIA"]))
-    with TestClient(create_app(services)) as client:
+    with TestClient(create_app(services, chat_store)) as client:
         assert client.get("/books").json() == ["DDIA", "Raft"]
 
 
 def test_books_answers_503_when_library_unreachable(
-    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, chat_store: ChatStore
 ) -> None:
     services = make_services(fake_embedder, fake_reranker, FakeStore(is_unreachable=True))
-    with TestClient(create_app(services)) as client:
+    with TestClient(create_app(services, chat_store)) as client:
         response = client.get("/books")
 
     assert response.status_code == 503
@@ -134,16 +179,147 @@ def test_health_needs_no_services() -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_ollama_down_yields_error_event(
-    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker
+def test_ollama_down_yields_error_event_and_saves_nothing(
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, chat_store: ChatStore
 ) -> None:
     failing_model = OllamaDownChatModel(messages=iter([]))
     services = make_services(fake_embedder, fake_reranker, chat_model=failing_model)
-    with TestClient(create_app(services)) as client:
-        response = client.post("/ask", json={"question": "How does replication work?"})
+    with TestClient(create_app(services, chat_store)) as client:
+        chat_id = new_chat_id(client)
+        name, data = ask(client, chat_id)[-1]
 
-    name, data = server_sent_events(response.text)[-1]
     assert name == "error"
     assert data["message"] == (
         "Ollama is not reachable at http://localhost:11434; start it with: ollama serve"
     )
+    assert chat_store.get_chat(chat_id).exchanges == ()
+
+
+def test_create_and_list_chats(client: TestClient) -> None:
+    response = client.post("/chats")
+
+    assert response.status_code == 201
+    created_chat = response.json()
+    assert created_chat["title"] is None
+    assert client.get("/chats").json() == [created_chat]
+
+
+def test_ask_saves_exchange_on_final(client: TestClient) -> None:
+    chat_id = new_chat_id(client)
+
+    _, final = ask(client, chat_id)[-1]
+
+    chat = client.get(f"/chats/{chat_id}").json()
+    assert chat["title"] == QUESTION
+    assert [exchange["question"] for exchange in chat["exchanges"]] == [QUESTION]
+    assert chat["exchanges"][0]["answer"] == final["answer"]
+
+
+def test_rename_chat(client: TestClient) -> None:
+    chat_id = new_chat_id(client)
+
+    response = client.patch(f"/chats/{chat_id}", json={"title": " Replication "})
+
+    assert response.json()["title"] == "Replication"
+    assert client.get(f"/chats/{chat_id}").json()["title"] == "Replication"
+
+
+def test_rename_rejects_blank_title(client: TestClient) -> None:
+    response = client.patch(f"/chats/{new_chat_id(client)}", json={"title": "  "})
+
+    assert response.status_code == 422
+
+
+def test_delete_chat(client: TestClient) -> None:
+    chat_id = new_chat_id(client)
+
+    assert client.delete(f"/chats/{chat_id}").status_code == 204
+    assert client.get(f"/chats/{chat_id}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("method", "body"),
+    [("GET", None), ("PATCH", {"title": "Replication"}), ("DELETE", None)],
+)
+def test_unknown_chat_is_404(client: TestClient, method: str, body: Any) -> None:
+    response = client.request(method, f"/chats/{UNKNOWN_CHAT_ID}", json=body)
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "There is no chat 999; it may have been deleted."
+
+
+def test_ask_unknown_chat_is_404_before_streaming(client: TestClient) -> None:
+    response = client.post("/ask", json={"chat_id": UNKNOWN_CHAT_ID, "question": QUESTION})
+
+    assert response.status_code == 404
+    assert not response.headers["content-type"].startswith("text/event-stream")
+
+
+def test_ask_sends_stored_history_to_graph(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat_id = new_chat_id(client)
+    _, first_final = ask(client, chat_id)[-1]
+    asked_questions: list[AskedQuestion] = []
+    original_stream_answer = api.stream_answer
+
+    def recording_stream_answer(graph: Any, asked_question: AskedQuestion, callbacks: Any) -> Any:
+        asked_questions.append(asked_question)
+        return original_stream_answer(graph, asked_question, callbacks)
+
+    monkeypatch.setattr(api, "stream_answer", recording_stream_answer)
+    ask(client, chat_id, "And followers?")
+
+    assert asked_questions[0].question == "And followers?"
+    assert asked_questions[0].history == (
+        ChatTurn(role="user", content=QUESTION),
+        ChatTurn(role="assistant", content=first_final["answer"]["text"]),
+    )
+
+
+def test_ask_saves_nothing_when_client_disconnected(
+    client: TestClient, chat_store: ChatStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def client_is_gone(request: Any) -> bool:
+        del request  # every client is gone
+        return True
+
+    monkeypatch.setattr("starlette.requests.Request.is_disconnected", client_is_gone)
+    chat_id = new_chat_id(client)
+
+    ask(client, chat_id)
+
+    assert chat_store.get_chat(chat_id).exchanges == ()
+
+
+def test_chat_deleted_mid_answer_still_ends_with_final(
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, tmp_path: Path
+) -> None:
+    chat_store = ChatDeletedWhileAnsweringStore(tmp_path / "archon.db")
+    services = make_services(fake_embedder, fake_reranker)
+    with TestClient(create_app(services, chat_store)) as client:
+        name, _ = ask(client, new_chat_id(client))[-1]
+
+    assert name == "final"
+
+
+def test_database_down_while_saving_yields_error_event(
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, tmp_path: Path
+) -> None:
+    chat_store = DatabaseDownStore(tmp_path / "archon.db")
+    services = make_services(fake_embedder, fake_reranker)
+    with TestClient(create_app(services, chat_store)) as client:
+        name, data = ask(client, new_chat_id(client))[-1]
+
+    assert (name, data["message"]) == ("error", DATABASE_DOWN)
+
+
+def test_chats_answer_503_when_database_down(
+    fake_embedder: FakeEmbedder, fake_reranker: FakeReranker, tmp_path: Path
+) -> None:
+    chat_store = DatabaseDownStore(tmp_path / "archon.db")
+    with TestClient(create_app(make_services(fake_embedder, fake_reranker), chat_store)) as client:
+        response = client.get("/chats")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == DATABASE_DOWN

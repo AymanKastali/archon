@@ -41,9 +41,9 @@ Grouped by layer (spec, "Code architecture"); imports point down.
 
 ```
 src/archon/
-  # Layer 4
+  # Layer 6 (logs.py, layer 5, came later)
   settings.py              Settings + get_settings()
-  # Layer 3
+  # Layer 4
   library/
     books.py               BookFile, find_books(), fingerprint, UnreadableBookError
     locations.py           OutlineEntry, BookStructure, Location, Bookmark, build_outline(), locate()
@@ -53,7 +53,7 @@ src/archon/
     embedder.py            TextEmbedder (sentence-transformers wrapper, bge-m3)
     store.py               Candidate, LibraryStore, LibraryUnreachableError (qdrant-client wrapper)
     ingestion.py           IngestedBook, RejectedBook, IngestionReport, ingest_library()
-  # Layer 2
+  # Layer 3
   answering/
     answer.py              GENERAL_KNOWLEDGE_HEADING, ChatTurn, Reference, Coverage, Answer
     sources.py             Source
@@ -65,9 +65,13 @@ src/archon/
     services.py            AnsweringServices, build_answering_services()
     graph.py               AnsweringState, build_answering_graph(), stream_answer() (langgraph wrapper)
   tracing.py               tracing_callbacks() (langfuse wrapper)
+  # Layer 2
+  chats/
+    chat.py                Chat, ChatSummary, Exchange, ChatQuestion, NewChatTitle, shorten_to_title()
+    store.py               ChatStore, ChatNotFoundError, ChatStoreError (sqlite3 wrapper)
   # Layer 1: entry points, the only callers of get_settings()
   ingest.py                main() for `archon-ingest`
-  api.py                   FastAPI app: /ask (SSE), /books, /health
+  api.py                   FastAPI app: /ask (SSE), /chats, /books, /health
   ui.py                    Streamlit chat
   evaluation/
     golden_set.py          GoldenQuestion, ExpectedPassage, load/save

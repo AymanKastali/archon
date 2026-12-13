@@ -11,6 +11,10 @@ from archon.library.locations import Location  # noqa: TC001 (Pydantic needs it 
 # The heading of the general-knowledge section. Prompts ask for it and assembly finds it, so both
 # take it from here.
 GENERAL_KNOWLEDGE_HEADING = "General knowledge — not from your books"
+# The heading as an answer's text carries it, on a line of its own.
+GENERAL_KNOWLEDGE_HEADING_LINE = f"## {GENERAL_KNOWLEDGE_HEADING}"
+LINE_BREAK = "\n"
+PARAGRAPH_BREAK = "\n\n"
 
 
 class AskedQuestion(BaseModel):
@@ -40,6 +44,40 @@ class Answer(BaseModel):
     text: str
     references: list[Reference]
     coverage: Coverage
+
+    @property
+    def book_part(self) -> str:
+        """The text above the general-knowledge section: all of it when there is none."""
+        book_part, _ = self._parts()
+        return book_part
+
+    @property
+    def general_knowledge_part(self) -> str | None:
+        """The general-knowledge section without its heading, or None when there is none."""
+        _, general_knowledge_part = self._parts()
+        return general_knowledge_part
+
+    def _parts(self) -> tuple[str, str | None]:
+        """The two parts `join_answer_parts` wrote: it puts the heading on a line of its own,
+        once, so the first such line splits them."""
+        # A line break in front lets a heading on the text's first line match as well.
+        text_after_a_line_break = LINE_BREAK + self.text
+        book_part, heading, general_part = text_after_a_line_break.partition(
+            LINE_BREAK + GENERAL_KNOWLEDGE_HEADING_LINE + LINE_BREAK
+        )
+        has_general_knowledge = bool(heading)
+        if not has_general_knowledge:
+            return self.text, None
+        return book_part.strip(), general_part.strip()
+
+
+def join_answer_parts(book_part: str, general_knowledge_part: str) -> str:
+    """An answer's text: the book part, then the general-knowledge part under its heading;
+    either may be empty. `Answer.book_part` and `Answer.general_knowledge_part` read it back."""
+    parts = [book_part] if book_part else []
+    if general_knowledge_part:
+        parts += [GENERAL_KNOWLEDGE_HEADING_LINE, general_knowledge_part]
+    return PARAGRAPH_BREAK.join(parts)
 
 
 class Reference(BaseModel):

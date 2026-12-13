@@ -17,6 +17,9 @@ readable code, without over-engineering.
   combines ideas across several books, with **numbered inline citations** and a
   **reference list at the bottom** (book, chapter, section, page range) so the
   owner can verify each claim.
+- Chats are saved: the sidebar lists past chats to reopen, rename or delete,
+  and follow-ups use the chat's earlier exchanges (chat UI spec:
+  `docs/superpowers/specs/2026-12-13-archon-chat-ui-design.md`).
 - Every RAG stage is present, real, and measurable: structure-aware parsing,
   chunking, dense + keyword (hybrid) retrieval, fusion, reranking, grounded
   generation, evaluation, tracing.
@@ -71,8 +74,9 @@ checked 2026-12-11) balanced against fit.
 | LLM | **Qwen3.5-9B** (`qwen3.5:9b`, Q4) on **Ollama**, thinking mode **off** |
 | Orchestration | **LangChain-core** components + a small **LangGraph** graph |
 | Answer format | Streamed Markdown with `[n]` citations, post-processed into a Pydantic `Answer` (see "Streaming and coverage") |
-| API | **FastAPI** `/ask`, Server-Sent Events |
-| UI | **Streamlit** chat (`st.chat_message`, streaming) |
+| API | **FastAPI** `/ask`, Server-Sent Events; `/chats` |
+| Chat storage | **SQLite** (standard-library `sqlite3`), one file owned by the API |
+| UI | **Streamlit** chat (`st.chat_message`, streaming, saved chats in the sidebar) |
 | Evaluation | **DeepEval** (faithfulness, answer relevancy, contextual precision/recall) with Ollama as judge, plus retrieval metrics hit-rate@k, MRR, nDCG@k |
 | Tracing | **Langfuse**, self-hosted via Docker Compose, LangChain callback |
 | Logging | **structlog**, Rich tracebacks; console or JSON lines on standard error |
@@ -186,10 +190,11 @@ Imports point down only. Modules on the same line never import each other.
 | Layer | Modules (under `src/archon/`) | May import |
 |---|---|---|
 | 1. Entry points | `api.py`, `ui.py`, `evaluation/`, `ingest.py` (`archon-ingest`) | every layer below |
-| 2. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, logs, settings |
-| 3. Library | `library/` | logs, settings |
-| 4. Logs | `logs.py` | settings |
-| 5. Settings | `settings.py` | nothing in Archon |
+| 2. Chats | `chats/` (`chat.py` models, `store.py` the SQLite wrapper) | every layer below |
+| 3. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, logs, settings |
+| 4. Library | `library/` | logs, settings |
+| 5. Logs | `logs.py` | settings |
+| 6. Settings | `settings.py` | nothing in Archon |
 
 Inside each package imports point down too:
 
@@ -240,14 +245,16 @@ never by loosening the contract.
   and gives each pipeline variant a copy with a changed `Settings`
   (`search_mode`, `rerank_enabled`). `answering/` has no variant-specific code.
 - **The UI talks to the API over HTTP only.** From `answering/` it imports only
-  `answer.py` and `events.py` (to read the stream), so the chat UI never loads
-  Docling, the models or Qdrant.
+  `answer.py` and `events.py` (to read the stream), and from `chats/` only
+  `chat.py`, so the chat UI never loads Docling, the models, Qdrant or the chat
+  database. The API owns the chats: it saves an exchange only once its answer
+  is final.
 
 ### Enforcement (import-linter, `pyproject.toml`)
 
 - A layers contract for `archon`, and one each for `answering/` and `library/`.
 - A protected contract per wrapped library: only its wrapper may import it.
-- A forbidden contract that keeps `ui.py` away from the rest of `answering/`,
+- A forbidden contract that keeps `ui.py` away from the chat store, the rest of `answering/`,
   `library/` and `tracing.py`.
 
 Each contract is added by the plan task that creates its first module, because

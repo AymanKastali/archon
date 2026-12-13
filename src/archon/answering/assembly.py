@@ -5,7 +5,15 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from archon.answering.answer import GENERAL_KNOWLEDGE_HEADING, Answer, Coverage, Reference
+from archon.answering.answer import (
+    GENERAL_KNOWLEDGE_HEADING,
+    LINE_BREAK,
+    PARAGRAPH_BREAK,
+    Answer,
+    Coverage,
+    Reference,
+    join_answer_parts,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -54,11 +62,8 @@ CLOSING_FENCE_PATTERN = re.compile(r"^[ \t>]*(?P<fence>`{3,}|~{3,})[ \t]*$")
 INLINE_CODE_PATTERN = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)")
 DASH_PATTERN = re.compile(r"\s*[—–-]\s*")
 WHITESPACE_PATTERN = re.compile(r"\s+")
-LINE_BREAK = "\n"
 WINDOWS_LINE_BREAK = "\r\n"
 OLD_MAC_LINE_BREAK = "\r"
-PARAGRAPH_BREAK = "\n\n"
-GENERAL_KNOWLEDGE_HEADING_LINE = f"## {GENERAL_KNOWLEDGE_HEADING}"
 
 
 def assemble_answer(text: str, sources: Sequence[Source]) -> Answer:
@@ -73,7 +78,7 @@ def assemble_answer(text: str, sources: Sequence[Source]) -> Answer:
         cited_book_part.text.strip(), general_text, has_citations=has_citations
     )
     return Answer(
-        text=_join_parts(book_text, general_text),
+        text=join_answer_parts(book_text, general_text),
         references=_references_for(cited_book_part.cited_numbers, sources),
         coverage=_coverage_of(has_citations=has_citations, has_general_part=bool(general_text)),
     )
@@ -240,14 +245,6 @@ def _separate_general_knowledge(
     general_text = book_text
     book_text = ""
     return book_text, general_text
-
-
-def _join_parts(book_text: str, general_text: str) -> str:
-    """The book part, then the general part under the one standard heading; either may be empty."""
-    parts = [book_text] if book_text else []
-    if general_text:
-        parts += [GENERAL_KNOWLEDGE_HEADING_LINE, general_text]
-    return PARAGRAPH_BREAK.join(parts)
 
 
 def _references_for(cited_numbers: Iterable[int], sources: Sequence[Source]) -> list[Reference]:
