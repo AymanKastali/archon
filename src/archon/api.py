@@ -20,6 +20,7 @@ from archon.chats.chat import (  # noqa: TC001 (FastAPI needs them at runtime)
     ChatSummary,
     NewChatTitle,
 )
+from archon.chats.sqlite_store import SqliteChatStore
 from archon.chats.store import ChatNotFoundError, ChatStore, ChatStoreError
 from archon.library.store import LibraryUnreachableError
 from archon.logs import configure_logging, get_logger
@@ -72,7 +73,8 @@ def _services_from_settings() -> AnsweringServices:
 
 
 def _chat_store_from_settings() -> ChatStore:
-    return ChatStore(get_settings().chat_database_path)
+    """The one place that picks where chats are kept; the routes see only the ChatStore."""
+    return SqliteChatStore(get_settings().chat_database_path)
 
 
 def _chat_not_found(request: Request, error: Exception) -> JSONResponse:

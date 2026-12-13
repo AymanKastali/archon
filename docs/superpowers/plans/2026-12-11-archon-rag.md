@@ -68,7 +68,8 @@ src/archon/
   # Layer 2
   chats/
     chat.py                Chat, ChatSummary, Exchange, ChatQuestion, NewChatTitle, shorten_to_title()
-    store.py               ChatStore, ChatNotFoundError, ChatStoreError (sqlite3 wrapper)
+    store.py               ChatStore (interface), ChatNotFoundError, ChatStoreError
+    sqlite_store.py        SqliteChatStore (sqlite3 wrapper)
   # Layer 1: entry points, the only callers of get_settings()
   ingest.py                main() for `archon-ingest`
   api.py                   FastAPI app: /ask (SSE), /chats, /books, /health

@@ -1,10 +1,12 @@
-import re
+"""What every chat store must do, whatever database keeps the chats."""
+
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from archon.answering.answer import Answer, Coverage, Reference
-from archon.chats.store import ChatNotFoundError, ChatStore, ChatStoreError
+from archon.chats.sqlite_store import SqliteChatStore
+from archon.chats.store import ChatNotFoundError, ChatStore
 from archon.library.locations import Location
 
 if TYPE_CHECKING:
@@ -31,17 +33,18 @@ def make_answer(text: str = "Leaders replicate [1].") -> Answer:
     )
 
 
-@pytest.fixture
-def store(tmp_path: Path) -> ChatStore:
-    return ChatStore(tmp_path / "data" / "archon.db")
+def make_sqlite_store(tmp_path: Path) -> ChatStore:
+    return SqliteChatStore(tmp_path / "archon.db")
 
 
-def test_new_store_creates_folder_and_database(tmp_path: Path) -> None:
-    database_path = tmp_path / "data" / "archon.db"
+# Every ChatStore implementation; a new one (another database) is added here and must pass.
+CHAT_STORE_IMPLEMENTATIONS = [pytest.param(make_sqlite_store, id="sqlite")]
 
-    ChatStore(database_path)
 
-    assert database_path.is_file()
+@pytest.fixture(params=CHAT_STORE_IMPLEMENTATIONS)
+def store(request: pytest.FixtureRequest, tmp_path: Path) -> ChatStore:
+    make_store: Callable[[Path], ChatStore] = request.param
+    return make_store(tmp_path)
 
 
 def test_created_chat_is_untitled_and_listed(store: ChatStore) -> None:
@@ -122,21 +125,3 @@ def test_unknown_chat_raises_not_found(
 ) -> None:
     with pytest.raises(ChatNotFoundError, match=str(UNKNOWN_CHAT_ID)):
         use_store(store)
-
-
-def test_reopened_store_keeps_chats(tmp_path: Path) -> None:
-    database_path = tmp_path / "archon.db"
-    chat_id = ChatStore(database_path).create_chat().id
-    ChatStore(database_path).save_exchange(chat_id, "What is a leader?", make_answer())
-
-    reopened_chat = ChatStore(database_path).get_chat(chat_id)
-
-    assert len(reopened_chat.exchanges) == 1
-
-
-def test_unusable_database_raises_store_error(tmp_path: Path) -> None:
-    database_path = tmp_path / "archon.db"
-    database_path.mkdir()  # a folder where the file should be
-
-    with pytest.raises(ChatStoreError, match=re.escape("archon.db")):
-        ChatStore(database_path)

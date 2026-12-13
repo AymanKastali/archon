@@ -70,19 +70,29 @@ A new package `archon/chats/` between the entry points and `answering/`:
 ```
 src/archon/chats/
   chat.py    Chat, ChatSummary, Exchange, ChatQuestion, NewChatTitle, shorten_to_title()
-  store.py   ChatStore, ChatNotFoundError (the sqlite3 wrapper)
+  store.py          ChatStore (the interface), ChatNotFoundError, ChatStoreError
+  sqlite_store.py   SqliteChatStore, the SQLite implementation (the sqlite3 wrapper)
 ```
 
 - `chat.py` holds Pydantic models only. It imports `Answer` from
   `answering/answer.py`.
-- `store.py` is the only module that imports `sqlite3`.
+- **The chat store is an interface** (owner's request, so another database can
+  replace SQLite with a new implementation and no other change): `ChatStore`
+  is a `typing.Protocol` in `store.py`, with the errors every implementation
+  raises. `SqliteChatStore` in `sqlite_store.py` implements it and is the only
+  module that imports `sqlite3`. The API types everything against `ChatStore`;
+  `_chat_store_from_settings()` is the one place that picks the
+  implementation. The store tests are a contract suite run against every
+  implementation in a list, plus SQLite-only tests for its file.
+- Layers inside `chats/`: `sqlite_store` → `store` → `chat`.
 - Layers contract: add a `(chats)` line between the entry points and
   `(answering) | (tracing)`.
 - Protected contract: "Only the chat store imports sqlite3", if import-linter
   can protect a standard-library module with `include_external_packages`.
   **Builder:** verify that it can. If it can't, record that in a comment beside
   the contracts, as is already done for Rich.
-- UI forbidden contract: the plan's list, plus `archon.chats.store`. The UI may
+- UI forbidden contract: the plan's list, plus `archon.chats.store` and
+  `archon.chats.sqlite_store`. The UI may
   import `archon.chats.chat`, `archon.answering.answer` and
   `archon.answering.events`.
 
@@ -161,7 +171,7 @@ The store is synchronous: `sqlite3` is fast for one user. The `/ask` generator
 calls it through `asyncio.to_thread`, and the plain chat routes are sync
 `def`, which FastAPI runs in its thread pool.
 
-## Storage (`chats/store.py`)
+## Storage (`chats/sqlite_store.py`)
 
 - **SQLite** through the standard library's `sqlite3`, chosen with the owner.
   It's one user's data on one machine: no server, no new dependency, and one
@@ -169,7 +179,7 @@ calls it through `asyncio.to_thread`, and the plain chat routes are sync
 - **New setting:** `chat_database_path: Path = Path("data/archon.db")`, read
   from `ARCHON_CHAT_DATABASE_PATH`. Document it in `.env.example`.
   `data/*` is already git-ignored.
-- `ChatStore(database_path: Path)`:
+- `SqliteChatStore(database_path: Path)`:
   - creates the parent folder and the schema on construction
     (`CREATE TABLE IF NOT EXISTS`);
   - sets `PRAGMA user_version = 1`;

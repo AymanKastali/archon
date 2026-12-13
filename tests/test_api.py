@@ -10,6 +10,7 @@ from archon import api
 from archon.answering.answer import ChatTurn
 from archon.answering.services import AnsweringServices
 from archon.api import create_app
+from archon.chats.sqlite_store import SqliteChatStore
 from archon.chats.store import ChatNotFoundError, ChatStore, ChatStoreError
 from archon.library.store import LibraryUnreachableError
 from archon.settings import Settings
@@ -79,16 +80,15 @@ def make_services(
     )
 
 
-class ChatDeletedWhileAnsweringStore(ChatStore):
+class ChatDeletedWhileAnsweringStore(SqliteChatStore):
     """A chat store whose chats disappear before an exchange can be saved."""
 
     def save_exchange(self, chat_id: int, question: str, answer: Answer) -> None:
         del question, answer  # nothing is saved
-        message = f"There is no chat {chat_id}; it may have been deleted."
-        raise ChatNotFoundError(message)
+        raise ChatNotFoundError(chat_id)
 
 
-class DatabaseDownStore(ChatStore):
+class DatabaseDownStore(SqliteChatStore):
     """A chat store whose file can no longer be written or read once chats exist."""
 
     def save_exchange(self, chat_id: int, question: str, answer: Answer) -> None:
@@ -101,7 +101,7 @@ class DatabaseDownStore(ChatStore):
 
 @pytest.fixture
 def chat_store(tmp_path: Path) -> ChatStore:
-    return ChatStore(tmp_path / "archon.db")
+    return SqliteChatStore(tmp_path / "archon.db")
 
 
 @pytest.fixture

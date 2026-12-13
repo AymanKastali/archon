@@ -133,6 +133,15 @@ type = "layers"
 containers = ["archon.library"]
 layers = ["(ingestion)", "(store)", "(chunking) | (embedder)", "(book_structure) | (chunks)", "(locations)", "(books)", "(text)"]
 
+# Inside chats/: each store implementation sits above the interface, which sits above the models.
+# A new implementation (another database) joins the top line, e.g. "(sqlite_store) | (postgres_store)",
+# and the UI's forbidden list below.
+[[tool.importlinter.contracts]]
+name = "chats: store implementations, store interface, models"
+type = "layers"
+containers = ["archon.chats"]
+layers = ["(sqlite_store)", "(store)", "(chat)"]
+
 # Inside answering/: each line may import only from the lines below it.
 [[tool.importlinter.contracts]]
 name = "answering: graph, prompts | assembly | services, wrappers and events, models"
@@ -195,7 +204,8 @@ source_modules = ["archon.ui"]
 forbidden_modules = [
     "archon.answering.graph", "archon.answering.services", "archon.answering.prompts",
     "archon.answering.assembly", "archon.answering.sources", "archon.answering.reranker",
-    "archon.answering.chat_model", "archon.chats.store", "archon.library.chunking",
+    "archon.answering.chat_model", "archon.chats.store", "archon.chats.sqlite_store",
+    "archon.library.chunking",
     "archon.library.embedder", "archon.library.store", "archon.library.ingestion",
     "archon.tracing",
 ]
@@ -204,7 +214,7 @@ forbidden_modules = [
 name = "Only the chat store imports sqlite3"
 type = "protected"
 protected_modules = ["sqlite3"]
-allowed_importers = ["archon.chats.store"]
+allowed_importers = ["archon.chats.sqlite_store"]
 
 [[tool.importlinter.contracts]]
 name = "Only api imports fastapi"

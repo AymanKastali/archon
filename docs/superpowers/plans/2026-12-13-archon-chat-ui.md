@@ -22,6 +22,10 @@
 - API unreachable copy: "Can't reach the Archon API at {api_url}. Is it running?"
 - Clean code (`clean-code` skill) for `src/`; one clean-code review of the whole change before the single commit; one PR; the owner merges.
 
+## Change after review
+
+At the owner's request the chat store became an interface: `ChatStore` (a `Protocol`) in `chats/store.py` with its errors, `SqliteChatStore` in `chats/sqlite_store.py`, store tests split into a contract suite run per implementation (`tests/chats/test_chat_store_contract.py`) and SQLite-only tests (`tests/chats/test_sqlite_chat_store.py`). Task 3 below describes the code before that split.
+
 ## Review Focus
 
 1. A chat deleted between loading and saving: `/ask` still sends `final` and logs — test in Task 4.

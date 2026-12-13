@@ -190,7 +190,7 @@ Imports point down only. Modules on the same line never import each other.
 | Layer | Modules (under `src/archon/`) | May import |
 |---|---|---|
 | 1. Entry points | `api.py`, `ui.py`, `evaluation/`, `ingest.py` (`archon-ingest`) | every layer below |
-| 2. Chats | `chats/` (`chat.py` models, `store.py` the SQLite wrapper) | every layer below |
+| 2. Chats | `chats/` (`chat.py` models, `store.py` the `ChatStore` interface, `sqlite_store.py` its SQLite implementation) | every layer below |
 | 3. Answering, tracing | `answering/`, `tracing.py` (independent of each other) | library, logs, settings |
 | 4. Library | `library/` | logs, settings |
 | 5. Logs | `logs.py` | settings |
@@ -202,6 +202,7 @@ Inside each package imports point down too:
   `reranker.py` | `chat_model.py` | `events.py` → `answer.py` | `sources.py`.
 - `library/`: `ingestion.py` → `store.py` → `chunking.py` | `embedder.py` →
   `book_structure.py` | `chunks.py` → `locations.py` → `books.py`.
+- `chats/`: `sqlite_store.py` → `store.py` → `chat.py`.
 
 import-linter enforces all of this. A broken contract is fixed by moving code,
 never by loosening the contract.
@@ -218,6 +219,7 @@ never by loosening the contract.
   | docling, docling-core | `library/chunking.py` |
   | sentence-transformers | `library/embedder.py`, `answering/reranker.py` |
   | qdrant-client | `library/store.py` |
+  | sqlite3 (standard library) | `chats/sqlite_store.py` |
   | langchain-ollama | `answering/chat_model.py` |
   | langgraph | `answering/graph.py` |
   | langfuse | `tracing.py` |
