@@ -1,0 +1,27 @@
+"""The chat model that condenses follow-ups and writes answers, served by Ollama. The rest of the
+code sees only LangChain's `BaseChatModel`, so another provider can replace Ollama here alone."""
+
+from typing import TYPE_CHECKING
+
+from langchain_ollama import ChatOllama
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
+# Low enough to keep answers close to the sources, high enough to read naturally.
+ANSWER_TEMPERATURE = 0.2
+
+
+def build_chat_model(model_name: str, base_url: str, context_window_tokens: int) -> BaseChatModel:
+    """The chat model, with thinking off. Building it contacts nothing: a model that is not pulled
+    fails at its first call."""
+    return ChatOllama(
+        model=model_name,
+        base_url=base_url,
+        # False turns Qwen3.5's thinking off; None would leave <think> tags in the answer text.
+        reasoning=False,
+        # The only limit. No `num_predict`: Ollama then sets no token cap, so a long answer is
+        # never cut short.
+        num_ctx=context_window_tokens,
+        temperature=ANSWER_TEMPERATURE,
+    )
