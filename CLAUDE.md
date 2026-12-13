@@ -19,11 +19,23 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
   `.pre-commit-config.yaml` (the single source of truth for checks) on all
   files. Commit stage: format, ruff, ty, bandit, import-linter, lock, secrets,
   workflow lint. Push
-  stage: unit tests with coverage (fails under 80%) and the dependency audit.
+  stage: unit tests with coverage (fails under 80%) and the dependency audit
+  (locally only when `uv.lock` or `pyproject.toml` changed; CI always runs it).
   Add a new check as a hook there, never as a separate CI step.
 - `make format` — format and auto-fix
 - Add dependencies with `uv add <pkg>` (or `--group <name>`), so `uv.lock`
   stays authoritative.
+
+## Workflow
+
+- **One spec and plan per group of parent-plan tasks**, not one per task. The
+  remaining groups: 12–14 (answering graph, tracing, API), 15 (UI), 16–18
+  (evaluation), 19 (containers, README).
+- **One PR per group, one commit per PR where practical**, with one
+  clean-code review of the whole change before that commit.
+- **Auto-merge:** open the PR, then `gh pr merge --auto --merge --delete-branch`.
+  `main` requires the CI check, so GitHub merges only once CI passes; then
+  switch to `main`, pull and delete the local branch.
 
 ## Rules that are easy to get wrong
 

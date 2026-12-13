@@ -97,5 +97,7 @@ repos:
         entry: make audit
         language: system
         pass_filenames: false
-        always_run: true
+        # Only a dependency change can add a vulnerable package, so a push that touches neither file
+        # skips the network call. CI runs every hook on all files, so each PR is still audited.
+        files: ^(uv\.lock|pyproject\.toml)$
         stages: [pre-push]
