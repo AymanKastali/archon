@@ -17,8 +17,15 @@ CONTEXT_WINDOW_TOKENS = 16384
 SMALL_CONTEXT_WINDOW_TOKENS = 4096
 
 
+def test_build_chat_model_uses_given_temperature() -> None:
+    model = build_chat_model("qwen3.5:9b", UNUSED_URL, CONTEXT_WINDOW_TOKENS, temperature=0.0)
+
+    assert isinstance(model, ChatOllama)
+    assert model.temperature == 0.0
+
+
 def test_chat_model_has_reasoning_off_and_context_window() -> None:
-    model = build_chat_model("qwen3.5:9b", UNUSED_URL, CONTEXT_WINDOW_TOKENS)
+    model = build_chat_model("qwen3.5:9b", UNUSED_URL, CONTEXT_WINDOW_TOKENS, ANSWER_TEMPERATURE)
 
     assert isinstance(model, BaseChatModel)
     assert isinstance(model, ChatOllama)
@@ -37,11 +44,15 @@ def test_chat_model_has_reasoning_off_and_context_window() -> None:
             f"Ollama is not reachable at {UNUSED_URL}; start it with: ollama serve",
         ),
         (
+            httpx.ConnectError("All connection attempts failed"),
+            f"Ollama is not reachable at {UNUSED_URL}; start it with: ollama serve",
+        ),
+        (
             ResponseError("model 'qwen3.5:9b' not found", 404),
             "Model qwen3.5:9b is not pulled; run: ollama pull qwen3.5:9b",
         ),
     ],
-    ids=["ollama_down", "model_not_pulled"],
+    ids=["ollama_down", "ollama_down_while_streaming", "model_not_pulled"],
 )
 def test_failure_message_names_ollama_cause(error: Exception, message: str) -> None:
     assert chat_model_failure_message(error, "qwen3.5:9b", UNUSED_URL) == message
@@ -67,7 +78,10 @@ def chat_model() -> BaseChatModel:
     if settings.chat_model not in pulled_models:
         pytest.skip(f"{settings.chat_model} is not pulled in Ollama")
     return build_chat_model(
-        settings.chat_model, settings.ollama_base_url, SMALL_CONTEXT_WINDOW_TOKENS
+        settings.chat_model,
+        settings.ollama_base_url,
+        SMALL_CONTEXT_WINDOW_TOKENS,
+        ANSWER_TEMPERATURE,
     )
 
 

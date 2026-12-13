@@ -41,6 +41,7 @@ FINGERPRINT_KEY: Final = "fingerprint"
 # Each point records how many chunks its book has, so a half-written book is detectable.
 BOOK_CHUNK_COUNT_KEY: Final = "book_chunk_count"
 UPLOAD_BATCH_SIZE = 64
+SCROLL_PAGE_SIZE = 256
 # Far above the fewer-than-10 books Archon is built for; the facet default is 10.
 MAX_BOOKS = 1000
 
@@ -346,6 +347,33 @@ class QdrantLibraryStore(LibraryStore):
             return []  # nothing ingested yet
         return response.points
 
+    def book_chunks(self, book_title: str) -> list[Chunk]:
+        """Every chunk stored under the title, in page order; none for a title not stored."""
+        with self._reporting_unreachable_server():
+            points = self._all_points_of_book(book_title)
+        chunks = [_chunk_from_point(point) for point in points]
+        return sorted(chunks, key=lambda chunk: chunk.location.page_start)
+
+    def _all_points_of_book(self, book_title: str) -> list[models.Record]:
+        this_book = _book_filter([book_title])
+        points: list[models.Record] = []
+        next_page_offset = None
+        try:
+            while True:
+                page, next_page_offset = self._client.scroll(
+                    self._collection_name,
+                    scroll_filter=this_book,
+                    limit=SCROLL_PAGE_SIZE,
+                    offset=next_page_offset,
+                )
+                points.extend(page)
+                if next_page_offset is None:
+                    return points
+        except UnexpectedResponse as error:
+            if not _is_missing_collection(error):
+                raise
+            return []  # nothing ingested yet
+
     def remove_book(self, book_title: str) -> None:
         """Delete every chunk stored under the title; a title not stored is not an error."""
         self._delete_chunks(book_title)
@@ -409,12 +437,15 @@ def _payload(chunk: Chunk, fingerprint: str, book_chunk_count: int) -> _StoredCh
 
 
 def _candidate_from_point(point: models.ScoredPoint) -> Candidate:
+    return Candidate(chunk=_chunk_from_point(point), score=point.score)
+
+
+def _chunk_from_point(point: models.ScoredPoint | models.Record) -> Chunk:
     if point.payload is None:
         message = f"Point {point.id} came back from Qdrant without its payload"
         raise ValueError(message)
     stored = cast("_StoredChunk", point.payload)  # every point is written by `_payload`
-    chunk = _chunk_from_payload(stored)
-    return Candidate(chunk=chunk, score=point.score)
+    return _chunk_from_payload(stored)
 
 
 def _chunk_from_payload(stored: _StoredChunk) -> Chunk:

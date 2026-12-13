@@ -54,5 +54,12 @@ meanings. If a new concept is hard to name, settle the name here first.
 | **Golden set** | Hand-reviewed questions with their expected source passages, used for evaluation. | test data, benchmark |
 | **Retrieval metrics** | Hit rate@k, MRR, nDCG@k — scored without an LLM judge. | |
 | **Answer metrics** | Faithfulness, answer relevancy, contextual precision/recall — scored by DeepEval with a judge model. | |
+| **Expected passage** | A book and page-position range a golden question's answer is found on. | ground truth chunk |
+| **Golden question** | One entry of the golden set: question, expected answer, expected passages, and whether the books cover it. | test case, sample |
+| **Draft golden set** | Machine-drafted golden questions awaiting the owner's review; never scored. | |
+| **Pipeline variant** | A named setting of search mode and reranking that the evaluation compares. | config, experiment |
+| **Judge model** | The chat model DeepEval uses to score answers. | evaluator, grader |
+| **Abstention** | Answering *not covered* to a question the books do not cover. | refusal |
+| **Citation hit rate** | Share of covered questions whose answer cites at least one source on an expected passage. | |
 | **Trace** | The Langfuse record of one question's journey through the pipeline. | log |
 | **Log event** | One thing a command reports while it works: an event name plus named fields, written to standard error. | log message, print |
