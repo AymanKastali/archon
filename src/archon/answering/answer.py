@@ -1,16 +1,35 @@
-"""An answer as the owner receives it: text with citations, its references and its coverage; and
-the chat turns sent along with a follow-up question."""
+"""What the owner asks and what they receive: the asked question with the chat turns sent along,
+and the answer as text with citations, its references and its coverage."""
 
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from archon.library.locations import Location  # noqa: TC001 (Pydantic needs it at runtime)
 
 # The heading of the general-knowledge section. Prompts ask for it and assembly finds it, so both
 # take it from here.
 GENERAL_KNOWLEDGE_HEADING = "General knowledge — not from your books"
+
+
+class AskedQuestion(BaseModel):
+    """A question, the conversation so far, and optionally the books to answer from."""
+
+    model_config = ConfigDict(frozen=True)
+
+    question: str = Field(min_length=1)
+    history: tuple[ChatTurn, ...] = ()
+    books: tuple[str, ...] | None = None  # None: every book in the library
+
+
+class ChatTurn(BaseModel):
+    """One earlier message in the conversation, sent along with a follow-up question."""
+
+    model_config = ConfigDict(frozen=True)
+
+    role: Literal["user", "assistant"]
+    content: str
 
 
 class Answer(BaseModel):
@@ -44,12 +63,3 @@ class Coverage(StrEnum):
     COVERED = "covered"
     PARTIALLY_COVERED = "partially covered"
     NOT_COVERED = "not covered"
-
-
-class ChatTurn(BaseModel):
-    """One earlier message in the conversation, sent along with a follow-up question."""
-
-    model_config = ConfigDict(frozen=True)
-
-    role: Literal["user", "assistant"]
-    content: str

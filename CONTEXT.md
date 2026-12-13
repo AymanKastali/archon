@@ -24,6 +24,7 @@ meanings. If a new concept is hard to name, settle the name here first.
 | Term | Meaning | Avoid |
 |---|---|---|
 | **Question** | What the owner typed. | query, prompt, input |
+| **Asked question** | A question as sent to be answered: the question, the chat history sent along, and optionally the books to answer from. | request, ask request |
 | **Standalone question** | A follow-up question rewritten so it makes sense without chat history. | condensed query |
 | **Candidate** | A chunk returned by hybrid search, before reranking. | hit, result |
 | **Hybrid search** | Dense (meaning) search and BM25 (keyword) search run together and merged with Reciprocal Rank Fusion. | retrieval (use for the whole stage only) |

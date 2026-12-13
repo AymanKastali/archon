@@ -33,9 +33,10 @@ Run everything through `make` (wrapping uv; `make help` lists targets).
   (evaluation), 19 (containers, README).
 - **One PR per group, one commit per PR where practical**, with one
   clean-code review of the whole change before that commit.
-- **Auto-merge:** open the PR, then `gh pr merge --auto --merge --delete-branch`.
-  `main` requires the CI check, so GitHub merges only once CI passes; then
-  switch to `main`, pull and delete the local branch.
+- **The owner reviews every PR before it merges.** Open the PR, wait for CI,
+  then hand it over and stop; never merge or enable auto-merge yourself. Once
+  the owner has merged it, switch to `main`, pull and delete the branch
+  locally and on the remote.
 
 ## Rules that are easy to get wrong
 

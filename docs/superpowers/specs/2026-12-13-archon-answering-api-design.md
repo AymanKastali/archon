@@ -92,9 +92,11 @@ neither Qdrant nor Ollama.
   `AnsweringGraph(compiled, settings)` wraps it, because the failure messages
   name settings (Ollama's URL, the model), and it keeps LangGraph's types out
   of the API.
-- `async def stream_answer(graph, question: str, history: Sequence[ChatTurn],
-  books: Sequence[str] | None, callbacks: Sequence[BaseCallbackHandler] = ())
-  -> AsyncIterator[AnswerEvent]`.
+- `async def stream_answer(graph, asked_question: AskedQuestion, callbacks:
+  Sequence[BaseCallbackHandler] = ()) -> AsyncIterator[AnswerEvent]`.
+  `AskedQuestion(question: str (min_length=1), history: list[ChatTurn] = [],
+  books: list[str] | None = None)` lives in `answering/answer.py` and is also
+  the `/ask` body, so the question's three parts travel together.
 
 **Nodes** (each writes its `StageEvent` first, except assemble):
 
@@ -179,8 +181,8 @@ base_url: str) -> list[BaseCallbackHandler]`:
   values) and returns `[langfuse.langchain.CallbackHandler()]`.
 
 The parameter is `base_url`, not the plan's `host`: Langfuse 5 deprecates
-`host`. The setting keeps its name and variable (`langfuse_host` /
-`LANGFUSE_HOST`), so no `.env` changes.
+`host`. The setting follows: `langfuse_base_url`, read from
+`LANGFUSE_BASE_URL` (Langfuse's own name for it).
 
 LangGraph passes the callbacks to every node. Each node then becomes a span
 under one trace named `answer`, and the chat-model calls inside condense and
@@ -221,8 +223,7 @@ None) -> FastAPI` and a module-level `app = create_app()`.
 
 Routes:
 
-- `POST /ask`, body `AskRequest(question: str (min_length=1), history:
-  list[ChatTurn] = [], books: list[str] | None = None)`. It answers with
+- `POST /ask`, body `AskedQuestion` (see the graph above). It answers with
   FastAPI's built-in `fastapi.sse.EventSourceResponse` (no `sse-starlette`
   dependency). Each event is sent as `ServerSentEvent(event=event.kind,
   data=event)`.

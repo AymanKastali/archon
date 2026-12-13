@@ -27,7 +27,7 @@ DEFAULTS = [
     ("log_format", "console"),
     ("langfuse_public_key", None),
     ("langfuse_secret_key", None),
-    ("langfuse_host", "http://localhost:3000"),
+    ("langfuse_base_url", "http://localhost:3000"),
 ]
 
 
