@@ -1,32 +1,32 @@
 # Archon
 
 A local RAG assistant that answers backend-engineering questions (system
-design, distributed systems, clean code) from a small library of reference
-books, with long answers synthesized across books and a reference list that
-points to book, chapter, section and pages.
+design, distributed systems, reliability, architecture) from a small library of
+reference books. Answers are synthesized across books, and every claim cites
+the book, chapter, section and printed pages it came from.
 
-> **Status:** design and implementation plan done; the pipeline is not built
-> yet. The development environment, git hooks and CI are in place.
+It runs entirely on one laptop with an 8 GB GPU: no cloud API, no cost per
+question, and the books never leave the machine.
 
-## How it will work
+## How it works
 
 ```mermaid
 flowchart LR
     books[/"Book PDFs<br/>data/books/"/]
     qdrant[("Qdrant<br/>dense + BM25 vectors,<br/>chunk locations")]
     ollama(["Ollama on the host<br/>Qwen3.5-9B, GPU"])
-    langfuse[("Langfuse<br/>traces")]
+    langfuse[("Langfuse<br/>traces (optional)")]
 
-    subgraph ingestion ["Ingestion: one CLI run"]
+    subgraph ingestion ["Ingestion: one command"]
         direction LR
         ingest["Skip unchanged books<br/>(SHA-256)"] --> parse["Docling<br/>parse"] --> chunk["HybridChunker<br/>chapter, section, pages"] --> embed["bge-m3<br/>embed (CPU)"]
     end
 
-    owner(("Owner")) -- question --> ui["Streamlit<br/>chat UI"] -- "POST /ask" --> api["FastAPI<br/>Server-Sent Events"]
+    reader(("Reader")) -- question --> ui["Streamlit<br/>chat page"] -- "POST /ask" --> api["FastAPI<br/>Server-Sent Events"]
 
     subgraph answering ["Answering graph (LangGraph)"]
         direction LR
-        condense["Condense<br/>follow-up"] --> retrieve["Retrieve<br/>hybrid, RRF"] -- "~20 candidates" --> rerank["Rerank<br/>bge-reranker (CPU)"] -- "top 5–8" --> generate["Generate<br/>cites [n] only"] -- Markdown --> assemble["Assemble<br/>references, coverage"]
+        condense["Condense<br/>follow-up"] --> retrieve["Retrieve<br/>hybrid, RRF"] -- "20 candidates" --> rerank["Rerank<br/>bge-reranker (CPU)"] -- "top 6" --> generate["Generate<br/>cites [n] only"] -- Markdown --> assemble["Assemble<br/>references, coverage"]
     end
 
     books --> ingest
@@ -34,74 +34,113 @@ flowchart LR
     api --> condense
     retrieve -- "hybrid query" --> qdrant
     generate -- "prompt, streamed reply" --> ollama
-    assemble -- "final Answer" --> api
+    assemble -- "final answer" --> api
     api -. trace .-> langfuse
 ```
 
-- **References are never written by the model.** It cites `[n]`; the app maps
-  each number to the retrieved chunk's book, chapter, section and pages.
-- **General knowledge is labeled.** Anything the books do not cover goes in a
-  final "General knowledge — not from your books" section without citations.
-- **Runs locally and free** on an 8 GB GPU: Ollama on the host, everything else
-  in Docker Compose.
+1. **Ingestion** reads each PDF with Docling and splits it into chunks of up to
+   800 tokens. Each chunk keeps its location: book, chapter, section and printed
+   pages. bge-m3 embeds every chunk as a dense vector for meaning; Qdrant adds a
+   BM25 keyword vector for exact terms, computed on the server, and stores both.
+2. **Answering** rewrites a follow-up question so it stands alone, then searches
+   both vectors and fuses the rankings (RRF). A cross-encoder reranks the 20
+   candidates, and the best 6 become the numbered sources the model answers
+   from.
+3. **The answer streams** to the chat page token by token. The model cites
+   sources as `[n]` only; the app turns each `[n]` into a reference.
 
-| Stage | Tool |
-|---|---|
-| Parsing and chunking | Docling, HybridChunker |
-| Embeddings | bge-m3 (sentence-transformers) |
-| Vector store | Qdrant: dense + BM25, RRF fusion |
-| Reranker | bge-reranker-v2-m3 |
-| LLM | Qwen3.5-9B on Ollama, via LangChain |
-| Orchestration | LangGraph |
-| API and UI | FastAPI (Server-Sent Events), Streamlit |
-| Evaluation | DeepEval, plus hit-rate, MRR, nDCG and stage ablations |
-| Tracing | Langfuse (self-hosted) |
+Three rules shape the answers:
 
-Details: [design](docs/superpowers/specs/2026-12-11-archon-rag-design.md) ·
-[implementation plan](docs/superpowers/plans/2026-12-11-archon-rag.md) ·
-[vocabulary](CONTEXT.md).
+- **References are never written by the model.** Each `[n]` maps to the
+  retrieved chunk's stored location, and any number the model invents is
+  dropped. A reference cannot point to a page that was not retrieved.
+- **General knowledge is labeled.** Whatever the books do not cover goes in a
+  final "General knowledge — not from your books" section, without citations.
+- **Coverage is stated.** Each answer is marked covered, partially covered or
+  not covered by the books.
 
-## Development
+## Stack
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.14 (uv installs it).
+| Stage | Tool | Why |
+|---|---|---|
+| Parsing and chunking | Docling, HybridChunker | keeps the book's structure, so chunks know their chapter, section and pages |
+| Embeddings | bge-m3 (sentence-transformers) | strong multilingual dense embeddings that run well on a CPU |
+| Vector store | Qdrant | computes BM25 itself, and runs dense and BM25 search in one query, fused server-side with RRF |
+| Reranker | bge-reranker-v2-m3 | a cross-encoder reads question and passage together: sharper than vector similarity |
+| LLM | Qwen3.5-9B on Ollama, through LangChain | the strongest model that fits 8 GB of VRAM; LangChain keeps the provider swappable |
+| Orchestration | LangGraph | each answering step is a small, named, testable node |
+| API and UI | FastAPI (Server-Sent Events), Streamlit | the answer streams as it is written; the page is a few hundred lines of Python |
+| Evaluation | DeepEval, plus hit rate, MRR, nDCG and stage ablations | measures retrieval and answers separately, and what each stage adds |
+| Tracing | Langfuse, self-hosted (optional) | every answer's steps, prompts and timings, on this machine |
+
+## Quick start
+
+You need Docker, [Ollama](https://ollama.com) and an NVIDIA GPU with 8 GB of
+VRAM. Ollama runs on the host, where it has the GPU; Archon's containers run the
+rest on the CPU.
+
+1. **Pull the model**, and let Ollama accept connections from containers:
+
+   ```bash
+   ollama pull qwen3.5:9b
+   # Ollama must listen beyond localhost: set OLLAMA_HOST=0.0.0.0 for its service
+   # (systemd: `sudo systemctl edit ollama`, add Environment="OLLAMA_HOST=0.0.0.0").
+   ```
+
+   Keep port 11434 closed to other machines in your firewall: Ollama has no
+   login.
+
+2. **Add your books.** Put the PDFs in `data/books/`. Books are copyrighted, so
+   the folder is git-ignored.
+
+3. **Configure.** `cp .env.example .env`. The defaults work; every key is
+   explained there.
+
+4. **Start Archon:**
+
+   ```bash
+   make up    # docker compose up --detach --build: Qdrant, the API, the chat page
+   ```
+
+   The first start downloads the embedding and reranking models (about 5 GB,
+   kept in a volume), so the chat page appears only once the API is ready.
+   `docker compose logs -f api` shows the progress.
+
+5. **Index the books** (about 15–25 minutes per book on a CPU):
+
+   ```bash
+   docker compose run --rm api archon-ingest
+   ```
+
+6. **Ask.** Open <http://localhost:8501>.
+
+`make down` stops everything. The library, the saved chats and the models stay
+in Docker volumes for the next `make up`. Every port is bound to this machine
+only.
+
+To trace answers in Langfuse, set the `LANGFUSE_*` keys in `.env`, then start
+the tracing stack with `docker compose --profile tracing up -d`. Langfuse is at
+<http://localhost:3000>.
+
+## Running without Docker
+
+For development, run Archon on the host with [uv](https://docs.astral.sh/uv/)
+and keep only Qdrant in Docker:
 
 ```bash
-make install   # dependencies + git hooks
-make check     # every check CI runs, exactly as CI runs it
-make           # list every target
-```
-
-| Tool | Role |
-|---|---|
-| uv | dependencies and virtual environment (`uv add <pkg>`) |
-| ruff | linting and formatting |
-| ty | type checking |
-| bandit | security lint of the source |
-| import-linter | dependency direction between modules (contracts in `pyproject.toml`) |
-| pytest + pytest-cov | tests; coverage must stay at 80% or more |
-| prek | git hooks from `.pre-commit-config.yaml` |
-| pip-audit | dependency vulnerability scan (`make audit`) |
-
-`.pre-commit-config.yaml` is the single source of truth for checks. On every
-commit the hooks run ruff, ty, bandit, import-linter, lock-file sync, secret detection, workflow
-linting (actionlint, zizmor) and a guard that rejects PDF files; on every push
-they run the unit tests and the dependency audit. CI runs `make check`, which
-runs every one of those hooks on all files, so a push that passes locally
-passes CI. Dependabot proposes weekly updates.
-
-## Books
-
-Books are copyrighted and never committed. Put your PDFs in `data/books/`
-(git-ignored). Tests use small generated fixtures only.
-
-### Ingesting the books
-
-```bash
+make install                  # dependencies and git hooks
 docker compose up -d qdrant
-make ingest            # or: uv run archon-ingest
+make ingest                   # index data/books/
+make api                      # terminal 1: the API on http://127.0.0.1:8000
+make ui                       # terminal 2: the chat page on http://localhost:8501
 ```
 
-The library then matches the folder: new books are added, changed ones
+On the host, the embedder can use the GPU while Ollama is idle, which makes
+ingesting much faster: `ARCHON_MODEL_DEVICE=cuda make ingest`.
+
+### What ingesting reports
+
+After an ingest, the library matches the folder: new books are added, changed ones
 replaced, unchanged ones skipped in seconds, and books whose file is gone are
 removed. Each step is logged on standard error (colored lines on a terminal;
 `ARCHON_LOG_FORMAT=json` for one JSON object per line, `ARCHON_LOG_LEVEL=debug`
@@ -122,6 +161,70 @@ was not added, `1` the run did not finish: it could not start (missing folder,
 Qdrant down), crashed, or was stopped with Ctrl+C. Run it again to finish; a
 book left half-stored is read again.
 
-Parsing and embedding run on the CPU by default, because the chat model fills
-the GPU. While Ollama is idle, ingesting on the GPU is faster:
-`ARCHON_MODEL_DEVICE=cuda uv run archon-ingest`.
+## Evaluation
+
+Archon is scored against a golden set of hand-reviewed questions: 3 per book,
+each with the pages that answer it, plus 6 questions the books do not cover.
+The evaluation measures the two halves of RAG separately:
+
+- **Retrieval**, without any LLM: hit rate, MRR and nDCG at 6 sources, with
+  bootstrap confidence intervals. It runs for each pipeline variant (dense
+  only, hybrid, with and without the reranker), so each stage's value shows as
+  a number.
+- **Answers**, on the full pipeline: faithfulness to the sources, answer
+  relevancy, contextual precision and recall (DeepEval, with the local model
+  as judge), plus checks that need no judge: abstention on uncovered
+  questions, citation hit rate, coverage and latency.
+
+A 9B model is a weak judge, so the answer scores are indicative, not
+authoritative. The results will be published in `eval/results.md` once the
+reviewed golden set has run; [`eval/README.md`](eval/README.md) explains how the golden set is drafted,
+reviewed and run (`make eval-retrieval`, `make eval`).
+
+## Design notes
+
+- **The GPU budget.** Qwen3.5-9B fills the 8 GB GPU, so the embedder and
+  reranker run on the CPU, and thinking mode stays off. Most of an answer's
+  time is the model writing.
+- **Locations, not model output.** Chunk locations come from the PDF's outline,
+  then its headings, then its page labels, so references show the printed page
+  numbers a reader can look up.
+- **Every outside service sits behind an interface** (library store, embedder,
+  reranker, chat store), so unit tests run without Qdrant, Ollama or models.
+
+Details: [design](docs/superpowers/specs/2026-12-11-archon-rag-design.md) ·
+[containers](docs/superpowers/specs/2026-12-14-archon-containers-design.md) ·
+[evaluation](docs/superpowers/specs/2026-12-13-archon-evaluation-design.md) ·
+[implementation plan](docs/superpowers/plans/2026-12-11-archon-rag.md) ·
+[vocabulary](CONTEXT.md).
+
+## Development
+
+```bash
+make install   # dependencies + git hooks
+make check     # every check CI runs, exactly as CI runs it
+make           # list every target
+```
+
+| Tool | Role |
+|---|---|
+| uv | dependencies and virtual environment (`uv add <pkg>`) |
+| ruff | linting and formatting |
+| ty | type checking |
+| bandit | security lint of the source |
+| import-linter | dependency direction between modules (contracts in `pyproject.toml`) |
+| pytest + pytest-cov | tests; coverage must stay at 80% or more |
+| prek | git hooks from `.pre-commit-config.yaml` |
+| pip-audit | dependency vulnerability scan (`make audit`) |
+
+`.pre-commit-config.yaml` is the single source of truth for checks. On every
+commit the hooks run ruff, ty, bandit, import-linter, lock-file sync, secret
+detection, workflow linting (actionlint, zizmor) and a guard that rejects PDF
+files; on every push they run the unit tests, the Qdrant integration tests and
+the dependency audit. CI runs `make check`, which runs every one of those hooks
+on all files, so a push that passes locally passes CI. Dependabot proposes
+weekly updates for Python packages, GitHub Actions and Docker images.
+
+Unit tests mock every edge and use small generated fixtures, never real book
+text. Tests that need running services are marked `integration`
+(`make test-all`).

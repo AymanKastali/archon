@@ -1,0 +1,6 @@
+# Streamlit reads this from the folder it starts in: the checkout on the host, /app in the image.
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

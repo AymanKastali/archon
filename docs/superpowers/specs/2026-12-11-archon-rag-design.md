@@ -153,9 +153,11 @@ positions; see the locations spec
 
 ### Serving
 
-`docker compose up` starts Qdrant, Langfuse (and its dependencies), the FastAPI
-service and the Streamlit UI; Ollama runs on the host (see builder calls).
-Streamlit calls FastAPI; FastAPI streams the answer.
+`docker compose up` starts Qdrant, the FastAPI service and the Streamlit UI;
+`--profile tracing` adds Langfuse and its dependencies. Ollama runs on the host
+(see builder calls). Streamlit calls FastAPI; FastAPI streams the answer. The
+containers are detailed in
+`docs/superpowers/specs/2026-12-14-archon-containers-design.md`.
 
 ### Evaluation
 
@@ -313,8 +315,8 @@ not fit alongside it, so embedder and reranker run on **CPU** by default
 - Python 3.14 verified: every dependency installs and imports on 3.14.10.
 - Ollama runs natively on the host for now: Docker on this machine has no NVIDIA
   container runtime, so a containerized Ollama would be CPU-only. Compose runs
-  Qdrant and Langfuse; Ollama joins Compose once the runtime is installed or
-  for hosting.
+  Qdrant, the API, the UI and (with a profile) Langfuse; Ollama joins Compose
+  once the runtime is installed or for hosting.
 
 ## Left to the builder / implementation plan
 
