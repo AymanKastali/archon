@@ -28,6 +28,7 @@ dependencies = [
 [project.scripts]
 archon-ingest = "archon.entrypoints.ingest:main"
 archon-draft-golden-set = "archon.entrypoints.evaluation.draft:main"
+archon-eval = "archon.entrypoints.evaluation.run:main"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]

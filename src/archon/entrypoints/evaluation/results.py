@@ -1,7 +1,7 @@
 """The evaluation's outputs: the Markdown results file and the per-question details file."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,8 +10,17 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from archon.answering.answer import Coverage
+    from archon.entrypoints.evaluation.deepeval_judge import MetricVerdict
     from archon.entrypoints.evaluation.retrieval_metrics import Interval
     from archon.entrypoints.evaluation.scoring import Latency, RetrievalScores
+
+# The answer metrics' names, in the answer table and the per-question details.
+FAITHFULNESS = "faithfulness"
+ANSWER_RELEVANCY = "answer relevancy"
+CONTEXTUAL_PRECISION = "contextual precision"
+CONTEXTUAL_RECALL = "contextual recall"
+# A judge mean over no answers: none was left to judge, which is not a score of 0.
+NOT_AVAILABLE = "n/a"
 
 CAVEATS = (
     "Answer scores come from a 9-billion-parameter local judge grading answers written by the "
@@ -39,10 +48,12 @@ class RunDescription:
 
 @dataclass(frozen=True)
 class AnswerScores:
-    faithfulness: float
-    answer_relevancy: float
-    contextual_precision: float
-    contextual_recall: float
+    """The full pipeline's answer scores. A judge mean is None when the judge scored no answer."""
+
+    faithfulness: float | None
+    answer_relevancy: float | None
+    contextual_precision: float | None
+    contextual_recall: float | None
     abstention_accuracy: float
     false_abstention_rate: float
     citation_hit_rate: float
@@ -65,9 +76,34 @@ def render_results(
     return "\n\n".join(sections) + "\n"
 
 
-def write_details(path: Path, details: Sequence[Mapping[str, object]]) -> None:
+@dataclass(frozen=True)
+class QuestionDetails:
+    """What the evaluation saw for one golden question: enough to see why it scored badly."""
+
+    question: str
+    covered: bool
+    sources_by_variant: dict[str, list[str]]  # each variant's sources, as reference labels
+    answer: AnswerDetails | None  # None when only retrieval was scored
+
+
+@dataclass(frozen=True)
+class AnswerDetails:
+    text: str | None  # None when answering failed
+    coverage: Coverage | None
+    error: str | None
+    seconds: float
+    verdicts: dict[str, MetricVerdict]  # by metric name; empty when the judge skipped it
+
+
+def write_results(path: Path, results: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(details, indent=2, ensure_ascii=False) + "\n")
+    path.write_text(results)
+
+
+def write_details(path: Path, details: Sequence[QuestionDetails]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    details_records = [asdict(question_details) for question_details in details]
+    path.write_text(json.dumps(details_records, indent=2, ensure_ascii=False) + "\n")
 
 
 def _render_header(run: RunDescription) -> str:
@@ -119,26 +155,32 @@ def _source_count_of(retrieval: Mapping[str, RetrievalScores]) -> int:
 
 def _render_answer_table(answers: AnswerScores) -> str:
     columns = [
-        "faithfulness",
-        "answer relevancy",
-        "contextual precision",
-        "contextual recall",
+        FAITHFULNESS,
+        ANSWER_RELEVANCY,
+        CONTEXTUAL_PRECISION,
+        CONTEXTUAL_RECALL,
         "abstention accuracy",
         "false abstention rate",
         "citation hit rate",
         "latency p50 / p95 (s)",
     ]
     row = [
-        f"{answers.faithfulness:.2f}",
-        f"{answers.answer_relevancy:.2f}",
-        f"{answers.contextual_precision:.2f}",
-        f"{answers.contextual_recall:.2f}",
+        _format_judge_mean(answers.faithfulness),
+        _format_judge_mean(answers.answer_relevancy),
+        _format_judge_mean(answers.contextual_precision),
+        _format_judge_mean(answers.contextual_recall),
         f"{answers.abstention_accuracy:.2f}",
         f"{answers.false_abstention_rate:.2f}",
         f"{answers.citation_hit_rate:.2f}",
         _format_latency(answers.latency),
     ]
     return "## Answers (full pipeline)\n\n" + _markdown_table(columns, [row])
+
+
+def _format_judge_mean(mean: float | None) -> str:
+    if mean is None:
+        return NOT_AVAILABLE
+    return f"{mean:.2f}"
 
 
 def _render_answer_notes(answers: AnswerScores) -> str:

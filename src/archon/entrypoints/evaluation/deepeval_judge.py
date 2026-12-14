@@ -1,8 +1,9 @@
 """The judge model DeepEval scores answers with: Archon's own chat model behind DeepEval's
-interface, and the four answer metrics built on it."""
+interface, the four answer metrics built on it, and judging answers with one of them."""
 
+import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from deepeval.metrics import (
     AnswerRelevancyMetric,
@@ -10,11 +11,16 @@ from deepeval.metrics import (
     ContextualRecallMetric,
     FaithfulnessMetric,
 )
+from deepeval.metrics.utils import copy_metrics
 from deepeval.models import DeepEvalBaseLLM
+from deepeval.test_case import LLMTestCase
 
 from archon.answering.chat_model import build_chat_model
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from deepeval.metrics import BaseMetric
     from langchain_core.language_models import BaseChatModel
     from pydantic import BaseModel
 
@@ -22,6 +28,9 @@ if TYPE_CHECKING:
 JUDGE_TEMPERATURE = 0.0
 # One local model serves the judge calls, so more than two at once only queue.
 JUDGE_CONCURRENCY = 2
+
+# Any of DeepEval's metrics, named here so the rest of the evaluation never imports DeepEval.
+type AnswerMetric = BaseMetric
 
 
 class LangChainJudge(DeepEvalBaseLLM):
@@ -73,3 +82,48 @@ def answer_metrics(judge: LangChainJudge) -> AnswerMetrics:
         ),
         contextual_recall=ContextualRecallMetric(model=judge, async_mode=True, include_reason=True),
     )
+
+
+@dataclass(frozen=True)
+class JudgedAnswer:
+    """What a metric reads about one answer: the text it scores, and what to score it against."""
+
+    question: str
+    scored_text: str  # the answer's full text, or only its book part, depending on the metric
+    expected_answer: str
+    source_texts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MetricVerdict:
+    score: float
+    reason: str | None
+
+
+async def judge_answers(
+    metric: AnswerMetric, answers: Sequence[JudgedAnswer]
+) -> list[MetricVerdict]:
+    """The metric's verdict on each answer, in order, with at most `JUDGE_CONCURRENCY` judge
+    calls at a time. A judge failure is raised: an answer is never scored as if it had passed."""
+    concurrency_limit = asyncio.Semaphore(JUDGE_CONCURRENCY)
+
+    async def judge(answer: JudgedAnswer) -> MetricVerdict:
+        async with concurrency_limit:
+            return await _verdict_of(metric, answer)
+
+    return await asyncio.gather(*(judge(answer) for answer in answers))
+
+
+async def _verdict_of(metric: AnswerMetric, answer: JudgedAnswer) -> MetricVerdict:
+    # A metric keeps its last score on itself, so each answer is judged by its own copy, of the
+    # same type as the original.
+    [metric_copy] = copy_metrics([metric])
+    answer_metric = cast("AnswerMetric", metric_copy)
+    test_case = LLMTestCase(
+        input=answer.question,
+        actual_output=answer.scored_text,
+        expected_output=answer.expected_answer,
+        retrieval_context=list(answer.source_texts),
+    )
+    score = await answer_metric.a_measure(test_case, _show_indicator=False)
+    return MetricVerdict(score=score, reason=answer_metric.reason)
