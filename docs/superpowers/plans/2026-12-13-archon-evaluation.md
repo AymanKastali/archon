@@ -276,39 +276,51 @@
 ### Task 8: The `archon-eval` command
 
 **Files:**
-- Create: `src/archon/entrypoints/evaluation/run.py`, `tests/entrypoints/evaluation/test_run.py`
+- Create:
+  - `src/archon/entrypoints/evaluation/answer_evaluation.py`, `run.py`, `command_line.py` (the stop both commands share)
+  - `tests/entrypoints/evaluation/test_answer_evaluation.py`, `test_run.py`
 - Modify:
+  - `deepeval_judge.py` (judging answers with one metric), `variants.py` (retrieval through each variant), `results.py` (typed details records, `write_results`, the metric names, `n/a` for a mean over no answers), `draft.py` (the shared stop), and their tests
   - `pyproject.toml`: `archon-eval = "archon.entrypoints.evaluation.run:main"`
   - `Makefile`: `eval` runs `uv run archon-eval`; `eval-retrieval` runs it with `--retrieval-only`.
   - The parent spec's Evaluation section: a one-line pointer to the evaluation design.
 
 **Interfaces:**
 - Consumes: everything above, plus `build_answering_services`, `build_answering_graph`, `stream_answer`, and `AskedQuestion(question=…)`.
-- Produces:
-  - `evaluate_retrieval(services, questions) -> dict[str, tuple[RetrievalScores, list[QuestionRetrieval]]]`, keyed by variant name. The full pipeline's retrievals are kept to supply the sources for the answer metrics.
-  - `async answer_questions(services, questions) -> list[AnswerOutcome]`, where `AnswerOutcome(frozen)` is `question; answer: Answer | None; error: str | None; seconds: float`. An `ErrorEvent` sets `error` and the loop continues; answers come one at a time.
-  - `score_answers(outcomes, full_pipeline_retrievals, judge) -> AnswerScores`:
-    - builds `LLMTestCase`s: covered and answered questions only; `retrieval_context` is the full pipeline's source texts;
-    - `actual_output` follows the Global Constraints rule per metric (two test-case lists: book part for faithfulness, filtered by `faithfulness_eligible`; full text for relevancy and the contextual metrics);
-    - runs `deepeval.evaluate` through a function in `deepeval_judge.py` (so `run.py` never imports DeepEval), e.g. `mean_scores(test_cases, metric) -> float`.
-  - `main()`: parses `--retrieval-only`; `get_settings()`, `configure_logging`, `load_golden_set(GOLDEN_SET_PATH)`, builds services once, then retrieval, then optionally answers; writes `eval/results.md` and `eval/runs/<UTC timestamp>.json`; prints the path. It handles errors the way `archon-ingest` does:
+- Produces in `deepeval_judge.py` (so no other module imports DeepEval):
+  - `JudgedAnswer(frozen)`: `question; scored_text; expected_answer; source_texts: tuple[str, ...]`.
+  - `MetricVerdict(frozen)`: `score: float; reason: str | None`.
+  - `type AnswerMetric = BaseMetric`, the name the rest of the evaluation uses for a metric.
+  - `async judge_answers(metric, answers) -> list[MetricVerdict]`: one verdict per answer, in order; each answer is judged by its own copy of the metric (`copy_metrics`), at most `JUDGE_CONCURRENCY` at a time. Calls `a_measure` directly rather than `deepeval.evaluate`, which prints, caches and gives no per-answer reasons in a simple form. A judge failure is raised.
+- Produces in `variants.py`:
+  - `VariantRetrieval(frozen)`: `scores: RetrievalScores; retrievals: tuple[QuestionRetrieval, ...]`.
+  - `score_retrieval_by_variant(services, questions) -> dict[str, VariantRetrieval]`, keyed by variant name in `VARIANTS` order. The full pipeline's retrievals supply the sources for the answer metrics.
+- Produces in `answer_evaluation.py`:
+  - `AnswerOutcome(frozen, eq=False)`: `retrieval: QuestionRetrieval; answer: Answer | None; error: str | None; seconds: float`; `question` comes from the retrieval, so an answer can never be judged against another question's sources.
+  - `async answer_questions(services, retrievals) -> list[AnswerOutcome]`: one at a time; an `ErrorEvent` sets `error` and the loop continues; each answer is logged as `question_answered`.
+  - `QuestionResult(frozen)`: `outcome; verdicts: dict[str, MetricVerdict]` (by metric name; empty when not judged). `AnswerEvaluation(frozen)`: `scores: AnswerScores; results: tuple[QuestionResult, ...]`.
+  - `async score_answers(outcomes, metrics: AnswerMetrics) -> AnswerEvaluation`: raises `NothingAnsweredError` (the first failure's sentence) when every answer failed; a judge mean over no answers is `None`; judges covered, answered questions only; faithfulness scores `book_part` and leaves out `NOT_COVERED`; the other three score the full text; the judge-free checks run over every answered question; failed questions are counted.
+- Produces in `run.py`:
+  - `main()`: parses `--retrieval-only`; `get_settings()`, `configure_logging`, `load_golden_set(GOLDEN_SET_PATH)`, builds services once, then retrieval, then optionally answers; writes `eval/results.md` and `eval/runs/<UTC timestamp>.json`; prints the paths. It handles errors the way `archon-ingest` does:
     - `GoldenSetError`, `LibraryUnreachableError` and an empty library stop with one line;
-    - Ollama down before the first answer stops with `chat_model_failure_message`;
+    - `NothingAnsweredError` (every answer failed, such as Ollama down) stops with the first failure's sentence; the judge's Ollama failures stop with `chat_model_failure_message`;
     - anything else is logged as a `crashed` event and exits with 1.
-  - `git_commit()` reads `git rev-parse --short HEAD` through `subprocess.run` with a fixed argument list, and returns `"unknown"` when it fails.
+  - `current_commit_hash()` reads `git rev-parse --short HEAD` through `subprocess.run` with a fixed argument list, and returns `"unknown"` when it fails.
 
-- [ ] **Tests** (fake services from `tests/answering/conftest.py`; a fake judge module function patched in):
-  - `test_evaluate_retrieval_scores_every_variant`
-  - `test_answer_questions_records_error_and_continues`: the second question's chat model raises `ConnectionError`; outcome 2 has `error`, outcome 3 is answered.
-  - `test_score_answers_uses_book_part_for_faithfulness`: the test case's `actual_output` excludes the general-knowledge section.
-  - `test_score_answers_leaves_not_covered_out_of_faithfulness`
+- [x] **Tests** (fake services from `tests/answering/conftest.py`; `judge_answers` patched with a fake):
+  - `test_judge_answers_gives_one_verdict_per_answer_in_order`, `test_judge_answers_hands_the_metric_each_answer_as_a_test_case`
+  - `test_evaluate_retrieval_scores_every_variant`, `test_render_results_shows_a_mean_nothing_was_scored_on_as_not_available`, `test_write_results_creates_folder`
+  - `test_answer_questions_records_error_and_continues`: the second answer's chat model raises `ConnectionError`; outcome 2 has `error`, outcome 3 is answered.
+  - `test_score_answers_uses_book_part_for_faithfulness`, `test_score_answers_leaves_not_covered_out_of_faithfulness`, `test_score_answers_judges_covered_questions_only`, `test_score_answers_counts_failed_questions_and_skips_them`, `test_score_answers_keeps_each_question_verdicts`, `test_score_answers_without_judged_answers_has_no_judge_means`, `test_score_answers_refuses_when_nothing_was_answered`
   - `test_main_refuses_missing_golden_set`: `SystemExit(1)`, and stderr names `eval/README.md`.
-  - `test_main_retrieval_only_writes_results_without_answer_table`: `tmp_path` working directory, a golden set file, patched `build_answering_services`.
-- [ ] Run → FAIL. Implement, then run `make check` → PASS (coverage ≥ 80%).
+  - `test_main_on_empty_library_stops_with_one_line`, `test_main_with_library_unreachable_stops_with_one_line`, `test_main_stops_when_no_question_is_answered`, `test_main_stops_when_the_judge_is_unreachable`, `test_main_logs_an_unknown_judge_failure_as_a_crash`
+  - `test_main_retrieval_only_writes_results_without_answer_table`, `test_main_scores_answers_and_writes_their_details`
+  - `test_current_commit_hash_outside_a_checkout_is_unknown`
+- [x] Run → FAIL. Implement, then run `make check` → PASS (coverage ≥ 80%).
 - [ ] **Manual runs:** `make ingest` if needed, then `make eval-draft`, and check the draft (36 + 6 entries, passage text present). Mark 3 per book `reviewed: true` only on a scratch copy to smoke-test `make eval-finalize` and `make eval-retrieval`, then delete the smoke-test outputs. The owner does the real review.
 
 ### Task 9: Review, commit, PR
 
 - [ ] Dispatch the `clean-code-reviewer` agent on the uncommitted change (spec, plan and code); fix what it finds; run `make check` → PASS.
-- [ ] Single commit `feat(evaluation): golden set, drafting and eval run with pipeline ablations`, then push `feat/evaluation` and open the PR (`pr` skill). The body notes the owner steps: review the draft, finalize, run `make eval`, commit `eval/golden_set.json` and `eval/results.md`.
+- [ ] Single commit `feat(evaluation): archon-eval run with pipeline ablations` (the golden set, drafting and scoring shipped in #21), then push `feat/eval-run` and open the PR (`pr` skill). The body notes the owner steps: draft, review, finalize, run `make eval`, commit `eval/golden_set.json` and `eval/results.md`.
 - [ ] Wait for CI, then hand the PR to the owner. Do not merge.

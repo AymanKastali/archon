@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest api eval-draft eval-finalize clean
+.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit ingest api eval-draft eval-finalize eval-retrieval eval clean
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -59,6 +59,12 @@ eval-draft: ## Draft golden questions from the indexed books for review (needs Q
 
 eval-finalize: ## Write the reviewed draft questions to the golden set (see eval/README.md)
 	uv run archon-draft-golden-set --finalize
+
+eval-retrieval: ## Score retrieval of each pipeline variant against the golden set, in minutes (needs Qdrant)
+	uv run archon-eval --retrieval-only
+
+eval: ## Score retrieval and the judged answers against the golden set, about an hour (needs Qdrant and Ollama)
+	uv run archon-eval
 
 clean: ## Remove caches and coverage output
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov dist

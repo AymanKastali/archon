@@ -4,10 +4,15 @@ the owner to review, or, with `--finalize`, turn the reviewed draft into the gol
 import argparse
 import sys
 from collections import Counter
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING
 
 from archon.answering.chat_model import chat_model_failure_message
 from archon.entrypoints.evaluation.chunk_sample import MIN_CONTENT_CHARACTERS, sample_chunks
+from archon.entrypoints.evaluation.command_line import (
+    EMPTY_LIBRARY_MESSAGE,
+    RUN_NOT_FINISHED,
+    stop_unfinished,
+)
 from archon.entrypoints.evaluation.deepeval_judge import build_judge
 from archon.entrypoints.evaluation.drafting import covered_drafts, uncovered_drafts
 from archon.entrypoints.evaluation.golden_set import (
@@ -34,14 +39,12 @@ if TYPE_CHECKING:
     from archon.settings import Settings
 
 COMMAND_NAME = "archon-draft-golden-set"  # as named in [project.scripts], pyproject.toml
-RUN_NOT_FINISHED = 1  # a crash, logged as `crashed`, exits with it too
 HELP_DESCRIPTION = (
     f"Draft golden questions from the indexed books into {DRAFT_PATH} for review "
     f"({REVIEW_GUIDE} explains how), or turn the reviewed draft into {GOLDEN_SET_PATH}."
 )
 FINALIZE_HELP = f"write the reviewed entries of {DRAFT_PATH} to {GOLDEN_SET_PATH}"
 INTERRUPTED_MESSAGE = "interrupted; nothing was written, run it again"
-EMPTY_LIBRARY_MESSAGE = "the library holds no books; ingest the books first: make ingest"
 UNCOVERED_LABEL = "not covered by the books"
 INDENT = "  "
 
@@ -67,7 +70,7 @@ def main() -> None:
         else:
             _draft_golden_set(settings)
     except KeyboardInterrupt:
-        _stop_unfinished(INTERRUPTED_MESSAGE)
+        stop_unfinished(COMMAND_NAME, INTERRUPTED_MESSAGE)
     except Exception:  # noqa: BLE001
         # The command's last line of defence: any crash is logged as an event, in the format the
         # settings chose, instead of a bare traceback.
@@ -82,13 +85,6 @@ def _parse_finalize_flag() -> bool:
     return arguments.finalize
 
 
-def _stop_unfinished(message: str) -> NoReturn:
-    """One plain line on standard error, with no traceback: an expected stop is a message for the
-    person running the command, and it already says what to do."""
-    sys.stderr.write(f"{COMMAND_NAME}: {message}\n")
-    sys.exit(RUN_NOT_FINISHED)
-
-
 def _finalize_golden_set() -> None:
     drafts = _saved_draft()
     golden_set = finalize_draft(drafts)
@@ -101,7 +97,7 @@ def _saved_draft() -> list[DraftGoldenQuestion]:
     try:
         return load_draft(DRAFT_PATH)
     except GoldenSetError as error:
-        _stop_unfinished(str(error))
+        stop_unfinished(COMMAND_NAME, str(error))
 
 
 def _draft_golden_set(settings: Settings) -> None:
@@ -127,12 +123,12 @@ def _content_sample(store: LibraryStore) -> list[Chunk]:
     try:
         book_titles = store.indexed_books()
         if not book_titles:
-            _stop_unfinished(EMPTY_LIBRARY_MESSAGE)
+            stop_unfinished(COMMAND_NAME, EMPTY_LIBRARY_MESSAGE)
         sample = sample_chunks(store, book_titles, DRAFTS_PER_BOOK, SAMPLING_SEED)
     except LibraryUnreachableError as error:
-        _stop_unfinished(str(error))
+        stop_unfinished(COMMAND_NAME, str(error))
     if not sample:
-        _stop_unfinished(NO_CONTENT_MESSAGE)
+        stop_unfinished(COMMAND_NAME, NO_CONTENT_MESSAGE)
     return sample
 
 
@@ -148,7 +144,7 @@ def _covered_drafts(chunks: Sequence[Chunk], settings: Settings) -> list[DraftGo
         )
         if failure_message is None:
             raise
-        _stop_unfinished(failure_message)
+        stop_unfinished(COMMAND_NAME, failure_message)
 
 
 def _counts_report(heading: str, questions: Sequence[GoldenQuestion]) -> str:

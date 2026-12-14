@@ -159,6 +159,8 @@ Streamlit calls FastAPI; FastAPI streams the answer.
 
 ### Evaluation
 
+The detailed design is `docs/superpowers/specs/2026-12-13-archon-evaluation-design.md`.
+
 - A golden set of ~30 hand-reviewed questions (with expected source passages),
   including ~5 the books do not cover. DeepEval's synthesizer drafts
   candidates from the books; the owner reviews every question and its expected

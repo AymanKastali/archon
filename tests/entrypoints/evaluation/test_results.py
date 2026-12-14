@@ -4,11 +4,15 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from archon.answering.answer import Coverage
+from archon.entrypoints.evaluation.deepeval_judge import MetricVerdict
 from archon.entrypoints.evaluation.results import (
+    AnswerDetails,
     AnswerScores,
+    QuestionDetails,
     RunDescription,
     render_results,
     write_details,
+    write_results,
 )
 from archon.entrypoints.evaluation.retrieval_metrics import Interval
 from archon.entrypoints.evaluation.scoring import Latency, RetrievalScores
@@ -120,9 +124,52 @@ def test_render_results_states_caveats_and_left_out_count() -> None:
     assert "1 question(s) failed" in text
 
 
+def test_render_results_shows_a_mean_nothing_was_scored_on_as_not_available() -> None:
+    nothing_judged = replace(_answer_scores(), faithfulness=None)
+
+    text = render_results(
+        _run_description(), {"full pipeline": _retrieval_scores()}, answers=nothing_judged
+    )
+
+    assert "| n/a | 0.72 |" in text
+
+
+def test_write_results_creates_folder(tmp_path: Path) -> None:
+    path = tmp_path / "eval" / "results.md"
+
+    write_results(path, "# Evaluation results\n")
+
+    assert path.read_text() == "# Evaluation results\n"
+
+
 def test_write_details_creates_folder(tmp_path: Path) -> None:
     path = tmp_path / "runs" / "details.json"
+    details = QuestionDetails(
+        question="What is a saga?",
+        covered=True,
+        sources_by_variant={"full pipeline": ["DDIA, p. 12"]},
+        answer=AnswerDetails(
+            text="A sequence of local transactions [1].",
+            coverage=Coverage.COVERED,
+            error=None,
+            seconds=9.5,
+            verdicts={"faithfulness": MetricVerdict(score=1.0, reason="supported")},
+        ),
+    )
 
-    write_details(path, [{"question": "What is a saga?", "coverage": "covered"}])
+    write_details(path, [details])
 
-    assert json.loads(path.read_text()) == [{"question": "What is a saga?", "coverage": "covered"}]
+    assert json.loads(path.read_text()) == [
+        {
+            "question": "What is a saga?",
+            "covered": True,
+            "sources_by_variant": {"full pipeline": ["DDIA, p. 12"]},
+            "answer": {
+                "text": "A sequence of local transactions [1].",
+                "coverage": "covered",
+                "error": None,
+                "seconds": 9.5,
+                "verdicts": {"faithfulness": {"score": 1.0, "reason": "supported"}},
+            },
+        }
+    ]
