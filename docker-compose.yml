@@ -1,6 +1,7 @@
-# Qdrant holds the library. The other services are the self-hosted Langfuse v4 stack (from
-# Langfuse's official docker-compose.yml, keeping only what tracing needs). Every port is bound to
-# this machine only, so the stack's default passwords never face the network; .env may set them.
+# Qdrant holds the library; api and ui are Archon itself. The other services are the self-hosted
+# Langfuse v4 stack (from Langfuse's official docker-compose.yml, keeping only what tracing needs),
+# started only with `--profile tracing`. Every port is bound to this machine only, so the stack's
+# default passwords never face the network; .env may set them.
 # On its first start Langfuse creates a project whose keys are LANGFUSE_PUBLIC_KEY and
 # LANGFUSE_SECRET_KEY from .env, the same pair Archon sends traces with.
 
@@ -53,7 +54,68 @@ services:
       - qdrant_storage:/qdrant/storage
     restart: unless-stopped
 
+  # Archon's own services share one image (Dockerfile). Ollama runs on the host, where it has the
+  # GPU, and must listen beyond localhost (OLLAMA_HOST=0.0.0.0) for these containers to reach it.
+  api:
+    build: .
+    image: archon:local
+    restart: unless-stopped
+    depends_on:
+      - qdrant
+    ports:
+      - "127.0.0.1:8000:8000" # this machine only
+    env_file:
+      - path: .env
+        required: false
+    # Overrides what differs inside the container: service addresses, the CPU-only image's device,
+    # and the folders mounted below.
+    environment:
+      ARCHON_QDRANT_URL: http://qdrant:6333
+      ARCHON_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      ARCHON_MODEL_DEVICE: cpu
+      ARCHON_BOOKS_DIR: data/books
+      ARCHON_CHAT_DATABASE_PATH: data/chats/archon.db
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - archon_chats:/app/data/chats
+      - huggingface_cache:/home/archon/.cache/huggingface
+      - ./data/books:/app/data/books:ro
+    healthcheck:
+      # Answers once the embedder and reranker are loaded; the first start downloads them.
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://localhost:8000/health')
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15m
+
+  ui:
+    image: archon:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8501:8501" # this machine only
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ARCHON_API_URL: http://api:8000
+    command:
+      - streamlit
+      - run
+      - src/archon/entrypoints/ui.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+
   langfuse-web:
+    profiles: [tracing]
     image: docker.langfuse.com/langfuse/langfuse:4
     restart: unless-stopped
     depends_on: *langfuse-depends-on
@@ -72,12 +134,14 @@ services:
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-}
 
   langfuse-worker:
+    profiles: [tracing]
     image: docker.langfuse.com/langfuse/langfuse-worker:4
     restart: unless-stopped
     depends_on: *langfuse-depends-on
     environment: *langfuse-env
 
   postgres:
+    profiles: [tracing]
     image: docker.io/postgres:17
     restart: unless-stopped
     environment:
@@ -95,6 +159,7 @@ services:
       retries: 10
 
   clickhouse:
+    profiles: [tracing]
     image: docker.io/clickhouse/clickhouse-server:26.3.62.3
     restart: unless-stopped
     user: "101:101"
@@ -113,6 +178,7 @@ services:
       start_period: 1s
 
   minio:
+    profiles: [tracing]
     image: cgr.dev/chainguard/minio
     restart: unless-stopped
     entrypoint: sh
@@ -131,6 +197,7 @@ services:
       start_period: 1s
 
   redis:
+    profiles: [tracing]
     image: docker.io/redis:7
     restart: unless-stopped
     command: >
@@ -146,6 +213,8 @@ services:
 
 volumes:
   qdrant_storage: {}
+  archon_chats: {}
+  huggingface_cache: {}
   langfuse_postgres_data: {}
   langfuse_clickhouse_data: {}
   langfuse_clickhouse_logs: {}

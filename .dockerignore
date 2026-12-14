@@ -1,0 +1,8 @@
+# Only pyproject.toml, uv.lock, README.md, src/ and the Streamlit config go into the image.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!.streamlit/
+**/__pycache__

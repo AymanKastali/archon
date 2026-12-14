@@ -30,6 +30,14 @@ archon-ingest = "archon.entrypoints.ingest:main"
 archon-draft-golden-set = "archon.entrypoints.evaluation.draft:main"
 archon-eval = "archon.entrypoints.evaluation.run:main"
 
+[project.optional-dependencies]
+# The container image installs the CPU-only PyTorch builds (`--extra cpu`): containers here have no
+# GPU, and the CUDA libraries add about 3 GB. Torchvision (Docling's) must match torch's build.
+# Without an extra, the host gets PyPI's builds, which can use the GPU; `cuda` names them only so
+# uv locks both side by side. Keep the two lists identical.
+cpu = ["torch>=2.15.0", "torchvision>=0.29.2"]
+cuda = ["torch>=2.15.0", "torchvision>=0.29.2"]
+
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
 build-backend = "uv_build"
@@ -60,6 +68,16 @@ test = [
 
 [tool.uv]
 default-groups = ["dev"]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", extra = "cpu" }]
+torchvision = [{ index = "pytorch-cpu", extra = "cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.ruff]
 line-length = 100
