@@ -214,7 +214,7 @@ services:
 
   clickhouse:
     profiles: [tracing]
-    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    image: docker.io/clickhouse/clickhouse-server:26.11.13.2
     restart: unless-stopped
     user: "101:101"
     environment:
