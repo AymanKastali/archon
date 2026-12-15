@@ -151,8 +151,10 @@ def test_get_settings_returns_one_shared_instance() -> None:
 ENV_EXAMPLE = Path(__file__).parent.parent / ".env.example"
 
 
-COMPOSE_FILE = ENV_EXAMPLE.parent / "docker-compose.yml"
+COMPOSE_FILE = ENV_EXAMPLE.parent / "compose.yaml"
 COMPOSE_BLOCK_MARKER = "# compose"
+# Read by Compose itself, not substituted into compose.yaml.
+COMPOSE_OWN_KEYS = {"COMPOSE_PROFILES"}
 
 
 def env_example_keys() -> tuple[list[str], list[str]]:
@@ -181,4 +183,5 @@ def test_env_example_compose_keys_are_used_by_compose() -> None:
     _, compose_keys = env_example_keys()
     compose_file = COMPOSE_FILE.read_text()
     assert compose_keys
-    assert [key for key in compose_keys if f"${{{key}:-" not in compose_file] == []
+    unused = [key for key in compose_keys if f"${{{key}:-" not in compose_file]
+    assert [key for key in unused if key not in COMPOSE_OWN_KEYS] == []

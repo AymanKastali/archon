@@ -137,8 +137,8 @@ question as failed. The sentences:
 | Failure | Message |
 |---|---|
 | `LibraryUnreachableError` (Qdrant down) | `The library is not reachable at {qdrant_url}; start Qdrant with: docker compose up -d qdrant`, worded by the store; the graph and `/books` pass it on as it is |
-| Ollama not running (`ConnectionError` from the Ollama client) | `Ollama is not reachable at {ollama_base_url}; start it with: ollama serve` |
-| Model not pulled (Ollama `ResponseError`, status 404) | `Model {chat_model} is not pulled; run: ollama pull {chat_model}` |
+| Ollama not running (`ConnectionError` from the Ollama client) | `Ollama is not reachable at {ollama_base_url}; start it with: make services` |
+| Model not pulled (Ollama `ResponseError`, status 404) | `Model {chat_model} is not pulled; pull it with: make services` |
 | Anything else | `The answer failed: {exception type name}. The API log has the details.` It also logs the traceback with `get_logger`. |
 
 Recognising the two Ollama failures needs the `ollama` package's error type (now a direct dependency, imported only by `chat_model.py`).

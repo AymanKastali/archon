@@ -39,10 +39,10 @@ def chat_model_failure_message(error: Exception, model_name: str, base_url: str)
     # the streaming path every ChatOllama call takes, which lets httpx's ConnectError through.
     is_ollama_down = isinstance(error, ConnectionError | httpx.ConnectError)
     if is_ollama_down:
-        return f"Ollama is not reachable at {base_url}; start it with: ollama serve"
+        return f"Ollama is not reachable at {base_url}; start it with: make services"
     is_model_not_pulled = (
         isinstance(error, ResponseError) and error.status_code == HTTPStatus.NOT_FOUND
     )
     if is_model_not_pulled:
-        return f"Model {model_name} is not pulled; run: ollama pull {model_name}"
+        return f"Model {model_name} is not pulled; pull it with: make services"
     return None

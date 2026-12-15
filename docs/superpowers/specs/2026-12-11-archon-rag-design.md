@@ -153,10 +153,10 @@ positions; see the locations spec
 
 ### Serving
 
-`docker compose up` starts Qdrant, the FastAPI service and the Streamlit UI;
-`--profile tracing` adds Langfuse and its dependencies. Ollama runs on the host
-(see builder calls). Streamlit calls FastAPI; FastAPI streams the answer. The
-containers are detailed in
+`make up` starts Qdrant, Ollama on the GPU (with a one-shot service that pulls
+the chat model), the FastAPI service and the Streamlit UI; `--profile tracing`
+adds Langfuse and its dependencies. Streamlit calls FastAPI; FastAPI streams
+the answer. The containers are detailed in
 `docs/superpowers/specs/2026-12-14-archon-containers-design.md`.
 
 ### Evaluation
@@ -313,10 +313,9 @@ not fit alongside it, so embedder and reranker run on **CPU** by default
 - Chunk locations sourced automatically (outline → headings → pages).
 - Eval includes ablations (dense vs hybrid, rerank on/off).
 - Python 3.14 verified: every dependency installs and imports on 3.14.10.
-- Ollama runs natively on the host for now: Docker on this machine has no NVIDIA
-  container runtime, so a containerized Ollama would be CPU-only. Compose runs
-  Qdrant, the API, the UI and (with a profile) Langfuse; Ollama joins Compose
-  once the runtime is installed or for hosting.
+- Ollama runs in Compose on the GPU (the `ollama` profile, on by default in
+  `.env.example`); it needs the NVIDIA Container Toolkit and the Docker
+  Engine, not Docker Desktop, whose VM has no GPU.
 
 ## Left to the builder / implementation plan
 

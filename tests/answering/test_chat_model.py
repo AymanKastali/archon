@@ -41,15 +41,15 @@ def test_chat_model_has_reasoning_off_and_context_window() -> None:
     [
         (
             ConnectionError("Failed to connect to Ollama."),
-            f"Ollama is not reachable at {UNUSED_URL}; start it with: ollama serve",
+            f"Ollama is not reachable at {UNUSED_URL}; start it with: make services",
         ),
         (
             httpx.ConnectError("All connection attempts failed"),
-            f"Ollama is not reachable at {UNUSED_URL}; start it with: ollama serve",
+            f"Ollama is not reachable at {UNUSED_URL}; start it with: make services",
         ),
         (
             ResponseError("model 'qwen3.5:9b' not found", 404),
-            "Model qwen3.5:9b is not pulled; run: ollama pull qwen3.5:9b",
+            "Model qwen3.5:9b is not pulled; pull it with: make services",
         ),
     ],
     ids=["ollama_down", "ollama_down_while_streaming", "model_not_pulled"],

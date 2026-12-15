@@ -190,7 +190,7 @@ def test_ollama_down_yields_error_event_and_saves_nothing(
 
     assert name == "error"
     assert data["message"] == (
-        "Ollama is not reachable at http://localhost:11434; start it with: ollama serve"
+        "Ollama is not reachable at http://localhost:11434; start it with: make services"
     )
     assert chat_store.get_chat(chat_id).exchanges == ()
 
