@@ -277,11 +277,11 @@ def failing_model(error: Exception) -> FailingChatModel:
     [
         (
             ConnectionError("Failed to connect to Ollama."),
-            "Ollama is not reachable at http://localhost:11434; start it with: ollama serve",
+            "Ollama is not reachable at http://localhost:11434; start it with: make services",
         ),
         (
             ResponseError("model 'qwen3.5:9b' not found", 404),
-            "Model qwen3.5:9b is not pulled; run: ollama pull qwen3.5:9b",
+            "Model qwen3.5:9b is not pulled; pull it with: make services",
         ),
         (
             RuntimeError("boom"),

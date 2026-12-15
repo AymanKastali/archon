@@ -14,7 +14,7 @@ question, and the books never leave the machine.
 flowchart LR
     books[/"Book PDFs<br/>data/books/"/]
     qdrant[("Qdrant<br/>dense + BM25 vectors,<br/>chunk locations")]
-    ollama(["Ollama on the host<br/>Qwen3.5-9B, GPU"])
+    ollama(["Ollama in Docker<br/>Qwen3.5-9B, GPU"])
     langfuse[("Langfuse<br/>traces (optional)")]
 
     subgraph ingestion ["Ingestion: one command"]
@@ -75,20 +75,19 @@ Three rules shape the answers:
 
 ## Quick start
 
-You need Docker, [Ollama](https://ollama.com) and an NVIDIA GPU with 8 GB of
-VRAM. Ollama runs on the host, where it has the GPU; Archon's containers run the
-rest on the CPU.
+You need Docker with the [NVIDIA Container
+Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+and an NVIDIA GPU with 8 GB of VRAM. Ollama runs in its own container on the
+GPU; Archon's containers run the rest on the CPU.
 
-1. **Pull the model**, and let Ollama accept connections from containers:
+1. **Check that Docker reaches the GPU:**
 
    ```bash
-   ollama pull qwen3.5:9b
-   # Ollama must listen beyond localhost: set OLLAMA_HOST=0.0.0.0 for its service
-   # (systemd: `sudo systemctl edit ollama`, add Environment="OLLAMA_HOST=0.0.0.0").
+   docker compose run --rm ollama --version   # fails if Docker has no GPU
    ```
 
-   Keep port 11434 closed to other machines in your firewall: Ollama has no
-   login.
+   Docker Desktop on Linux runs containers in a VM without the GPU: use the
+   Docker Engine instead (`docker context use default`).
 
 2. **Add your books.** Put the PDFs in `data/books/`. Books are copyrighted, so
    the folder is git-ignored.
@@ -99,12 +98,12 @@ rest on the CPU.
 4. **Start Archon:**
 
    ```bash
-   make up    # docker compose up --detach --build: Qdrant, the API, the chat page
+   make up    # Qdrant, Ollama and its model, the API, the chat page
    ```
 
-   The first start downloads the embedding and reranking models (about 5 GB,
-   kept in a volume), so the chat page appears only once the API is ready.
-   `docker compose logs -f api` shows the progress.
+   The first start pulls Qwen3.5-9B (about 7 GB) and downloads the embedding
+   and reranking models (about 5 GB), each kept in a volume, so `make up`
+   returns only once everything is ready. `make logs` shows the progress.
 
 5. **Index the books** (about 15–25 minutes per book on a CPU):
 
@@ -115,7 +114,9 @@ rest on the CPU.
 6. **Ask.** Open <http://localhost:8501>.
 
 `make down` stops everything. The library, the saved chats and the models stay
-in Docker volumes for the next `make up`. Every port is bound to this machine
+in Docker volumes for the next `make up`. If another project's Ollama already
+holds port 11434, set `OLLAMA_PORT` (and the port in `ARCHON_OLLAMA_BASE_URL`)
+in `.env`. Every port is bound to this machine
 only.
 
 To trace answers in Langfuse, set the `LANGFUSE_*` keys in `.env`, then start
@@ -125,11 +126,11 @@ the tracing stack with `docker compose --profile tracing up -d`. Langfuse is at
 ## Running without Docker
 
 For development, run Archon on the host with [uv](https://docs.astral.sh/uv/)
-and keep only Qdrant in Docker:
+and keep Qdrant and Ollama in Docker:
 
 ```bash
 make install                  # dependencies and git hooks
-docker compose up -d qdrant
+make services                 # Qdrant and Ollama, without the API and the chat page
 make ingest                   # index data/books/
 make api                      # terminal 1: the API on http://127.0.0.1:8000
 make ui                       # terminal 2: the chat page on http://localhost:8501

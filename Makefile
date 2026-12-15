@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit up down ingest api ui eval-draft eval-finalize eval-retrieval eval clean
+.PHONY: help install hooks format lint typecheck test test-qdrant test-all check audit up services down logs ingest api ui eval-draft eval-finalize eval-retrieval eval clean
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -48,16 +48,22 @@ audit: ## Scan the locked dependencies for known vulnerabilities (retried once i
 	$(AUDIT_COMMAND) \
 		|| { echo "audit: failed (vulnerability found or PyPI unreachable); running once more"; $(AUDIT_COMMAND); }
 
-up: ## Run Archon in Docker: Qdrant, the API and the chat page on http://localhost:8501
-	docker compose up --detach --build
+up: ## Build and start Archon in Docker (Qdrant, Ollama and its model, the API, the chat page on http://localhost:8501) and wait until it is healthy
+	docker compose up --build --detach --wait
 
-down: ## Stop the Docker services; the library, saved chats and downloaded models stay in volumes
-	docker compose down
+services: ## Like make up, without the API and the chat page: for make api, make ingest and the evaluation on the host
+	docker compose up --build --detach --wait --scale api=0 --scale ui=0
+
+down: ## Stop every Docker service, whatever its profile; the library, saved chats and models stay in volumes
+	docker compose --profile '*' down
+
+logs: ## Follow every Docker service's logs
+	docker compose --profile '*' logs --follow
 
 ingest: ## Index the books in the books folder
 	uv run archon-ingest
 
-api: ## Serve the answering API on http://127.0.0.1:8000 (needs Qdrant and Ollama to answer)
+api: ## Serve the answering API on http://127.0.0.1:8000 (start Qdrant and Ollama with make services)
 	uv run uvicorn archon.entrypoints.api:app --host 127.0.0.1 --port 8000
 
 ui: ## Serve the chat page on http://localhost:8501 (needs `make api` running)

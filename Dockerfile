@@ -1,5 +1,5 @@
-# One image for every Archon service: the API, the chat page and the ingest command. Ollama stays on
-# the host, where it has the GPU; the embedder and reranker run on the CPU here.
+# One image for every Archon service: the API, the chat page and the ingest command. Ollama runs in
+# its own container on the GPU (compose.yaml); the embedder and reranker run on the CPU here.
 
 FROM python:3.14-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv

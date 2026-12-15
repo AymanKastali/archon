@@ -253,5 +253,9 @@ def test_main_logs_an_unknown_judge_failure_as_a_crash(
     assert not run.RESULTS_PATH.exists()
 
 
-def test_current_commit_hash_outside_a_checkout_is_unknown() -> None:
+def test_current_commit_hash_outside_a_checkout_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Git sets GIT_DIR for hooks run from a worktree, which points git back at the checkout.
+    monkeypatch.delenv("GIT_DIR", raising=False)
     assert run.current_commit_hash() == run.UNKNOWN_COMMIT

@@ -1,9 +1,20 @@
-# Qdrant holds the library; api and ui are Archon itself. The other services are the self-hosted
-# Langfuse v4 stack (from Langfuse's official docker-compose.yml, keeping only what tracing needs),
-# started only with `--profile tracing`. Every port is bound to this machine only, so the stack's
-# default passwords never face the network; .env may set them.
+# Every service Archon runs on: Qdrant holds the library, Ollama serves the chat model on the GPU,
+# and api and ui are Archon itself. The self-hosted Langfuse v4 stack (from Langfuse's official
+# compose file, keeping only what tracing needs) starts only with `--profile tracing`.
+#   make up          everything but the tracing stack (Ollama only with COMPOSE_PROFILES=ollama, as .env.example sets)
+#   make services    the same without the API and the chat page, for make api on the host
+# Ollama needs the NVIDIA Container Toolkit on the host to reach the GPU.
+# Every port is bound to 127.0.0.1, this machine only, so the default passwords never face the
+# network; .env may set them, and Compose reads .env for every ${...} below.
 # On its first start Langfuse creates a project whose keys are LANGFUSE_PUBLIC_KEY and
 # LANGFUSE_SECRET_KEY from .env, the same pair Archon sends traces with.
+
+# The API, the chat page and the ingest command share one image, built from the Dockerfile.
+x-archon-image: &archon-image
+  image: archon:local
+  build: .
+
+x-ollama-image: &ollama-image docker.io/ollama/ollama:0.40.22
 
 x-langfuse-env: &langfuse-env
   NEXTAUTH_URL: http://localhost:3000
@@ -54,14 +65,56 @@ services:
       - qdrant_storage:/qdrant/storage
     restart: unless-stopped
 
-  # Archon's own services share one image (Dockerfile). Ollama runs on the host, where it has the
-  # GPU, and must listen beyond localhost (OLLAMA_HOST=0.0.0.0) for these containers to reach it.
+  ollama:
+    image: *ollama-image
+    profiles: [ollama]
+    restart: unless-stopped
+    environment:
+      # The books stay on this machine: no remote models, no web search.
+      OLLAMA_NO_CLOUD: "1"
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434" # this machine only
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # One-shot: pulls the chat model into the ollama_models volume, then exits. A model already
+  # pulled is only checked, so later starts are quick. The fallback names repeat the defaults in
+  # src/archon/settings.py; keep the two in step.
+  ollama-models:
+    image: *ollama-image
+    profiles: [ollama]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        ollama pull ${ARCHON_CHAT_MODEL:-qwen3.5:9b}
+        && ollama pull ${ARCHON_JUDGE_MODEL:-qwen3.5:9b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+
   api:
-    build: .
-    image: archon:local
+    <<: *archon-image
     restart: unless-stopped
     depends_on:
-      - qdrant
+      qdrant:
+        condition: service_started
+      ollama-models:
+        condition: service_completed_successfully
+        required: false
     ports:
       - "127.0.0.1:8000:8000" # this machine only
     env_file:
@@ -71,12 +124,13 @@ services:
     # and the folders mounted below.
     environment:
       ARCHON_QDRANT_URL: http://qdrant:6333
-      ARCHON_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      ARCHON_OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_IN_DOCKER:-http://ollama:11434}
       ARCHON_MODEL_DEVICE: cpu
       ARCHON_BOOKS_DIR: data/books
       ARCHON_CHAT_DATABASE_PATH: data/chats/archon.db
       LANGFUSE_BASE_URL: http://langfuse-web:3000
     extra_hosts:
+      # Reaches an Ollama running on the host instead of in Compose.
       - "host.docker.internal:host-gateway"
     volumes:
       - archon_chats:/app/data/chats
@@ -95,7 +149,7 @@ services:
       start_period: 15m
 
   ui:
-    image: archon:local
+    <<: *archon-image
     restart: unless-stopped
     depends_on:
       api:
@@ -213,6 +267,7 @@ services:
 
 volumes:
   qdrant_storage: {}
+  ollama_models: {}
   archon_chats: {}
   huggingface_cache: {}
   langfuse_postgres_data: {}
