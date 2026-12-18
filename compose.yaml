@@ -214,7 +214,7 @@ services:
 
   clickhouse:
     profiles: [tracing]
-    image: docker.io/clickhouse/clickhouse-server:26.11.13.2
+    image: docker.io/clickhouse/clickhouse-server:26.11.16.15
     restart: unless-stopped
     user: "101:101"
     environment:
@@ -252,7 +252,7 @@ services:
 
   redis:
     profiles: [tracing]
-    image: docker.io/redis:7
+    image: docker.io/redis:8
     restart: unless-stopped
     command: >
       --requirepass ${REDIS_AUTH:-myredissecret}
